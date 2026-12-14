@@ -1,0 +1,28 @@
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "00000000000000000000000000000000"
+name = "IMEN Wheel Test"
+application_url = "https://shopify.dev/apps/default-app-home"
+embedded = false
+
+[build]
+automatically_update_urls_on_dev = true
+
+[webhooks]
+api_version = "2026-10"
+
+[[webhooks.subscriptions]]
+topics = ["orders/paid"]
+uri = "https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/webhooks/orders-paid"
+include_fields = ["admin_graphql_api_id", "test", "discount_codes"]
+
+[app_proxy]
+url = "https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/storefront"
+subpath = "imen-wheel"
+prefix = "apps"
+
+[access_scopes]
+scopes = "read_orders,read_customers,read_products,write_discounts,write_order_edits,read_merchant_managed_fulfillment_orders,read_third_party_fulfillment_orders,write_app_proxy"
+
+[auth]
+redirect_urls = ["https://shopify.dev/apps/default-app-home/api/auth"]

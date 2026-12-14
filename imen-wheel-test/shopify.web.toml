@@ -1,0 +1,5 @@
+name = "Wheel order verification"
+roles = ["frontend", "backend"]
+
+[commands]
+dev = "node server.mjs"

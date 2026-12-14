@@ -1,0 +1,92 @@
+{
+  "data": {
+    "productVariants": {
+      "nodes": [
+        {
+          "id": "gid://shopify/ProductVariant/49669272010979",
+          "sku": "6961136578143"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669273157859",
+          "sku": "6961136655349"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669276696803",
+          "sku": "6961136649300"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669276729571",
+          "sku": "6961136649317"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669293736163",
+          "sku": "6961136073105"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669313003747",
+          "sku": "6961136624178"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669317427427",
+          "sku": "6961136652843"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669317984483",
+          "sku": "6961136667380"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669338104035",
+          "sku": "10000067"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669338136803",
+          "sku": "10000068"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669338169571",
+          "sku": "10000069"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669353996515",
+          "sku": "6961136671028"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669354062051",
+          "sku": "6961136671592"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669354586339",
+          "sku": "6961136671608"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669355307235",
+          "sku": "6961136671622"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49669355340003",
+          "sku": "6961136671639"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49702834471139",
+          "sku": "6961136073105"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49706975002851",
+          "sku": "6961136578143"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/49708851724515",
+          "sku": "6961136655349"
+        },
+        {
+          "id": "gid://shopify/ProductVariant/68871847903459",
+          "sku": "10000080"
+        }
+      ],
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "eyJsYXN0X2lkIjo2ODg3MTg0NzkwMzQ1OSwibGFzdF92YWx1ZSI6IjY4ODcxODQ3OTAzNDU5In0="
+      }
+    }
+  }
+}

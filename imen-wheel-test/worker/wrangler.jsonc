@@ -1,0 +1,16 @@
+{
+  "name": "direct-beauty-imen-wheel-test",
+  "main": "index.mjs",
+  "compatibility_date": "2026-11-19",
+  "workers_dev": true,
+  "triggers": { "crons": ["* * * * *"] },
+  "send_email": [{ "name": "EMAIL" }],
+  "observability": { "enabled": true },
+  "preview_urls": false,
+  "vars": {
+    "SHOP_DOMAIN": "direct-beauty-ol3u8zii.myshopify.com",
+    "SHOPIFY_API_KEY": "00000000000000000000000000000000"
+  },
+  "durable_objects": { "bindings": [{ "name": "WHEEL", "class_name": "WheelCampaign" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WheelCampaign"] }]
+}

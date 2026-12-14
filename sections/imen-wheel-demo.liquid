@@ -1,0 +1,90 @@
+{{ 'imen-wheel-demo.css' | asset_url | stylesheet_tag }}
+<script defer src="{{ 'imen-wheel-demo.js' | asset_url }}"></script>
+
+<div class="imen-wheel color-{{ section.settings.color_scheme }} gradient" data-imen-wheel>
+  <div class="page-width imen-wheel__layout">
+    <div class="imen-wheel__hero">
+      <header class="imen-wheel__heading">
+        {%- assign heading = section.settings.heading | strip -%}
+        {%- assign accent = heading | split: ' ' | last -%}
+        {%- assign prefix_length = heading.size | minus: accent.size -%}
+        <h1 class="h0"><span>{{ heading | slice: 0, prefix_length | escape }}</span>{{ accent | escape }}</h1>
+      </header>
+      <div class="imen-wheel__stage">
+        <div class="imen-wheel__face" data-disc aria-hidden="true"></div>
+        <button type="button" lang="en" class="button button--primary imen-wheel__spin" data-spin hidden>Spin to win</button>
+      </div>
+    </div>
+    <div class="imen-wheel__controls">
+      <div data-preview>
+        <p class="imen-wheel__description">{{ section.settings.description | escape }}</p>
+        <form data-form>
+          <label for="WheelAmount-{{ section.id }}">Сумма товаров после скидок, EUR</label>
+          <div class="field imen-wheel__amount">
+            <input class="field__input" id="WheelAmount-{{ section.id }}" type="number" data-amount value="200" min="0" max="50000" step="0.01" required aria-describedby="WheelEstimate-{{ section.id }}">
+          </div>
+          <p class="caption" data-estimate id="WheelEstimate-{{ section.id }}"></p>
+          <button type="submit" class="button button--primary">Имитировать оплату</button>
+        </form>
+      </div>
+      <div data-game hidden>
+        <p class="imen-wheel__order"><span>Демо-заказ #1048 оплачен</span><strong data-attempts></strong></p>
+        <div class="imen-wheel__prize" data-result hidden>
+          <div><span class="caption">Ваш выигрыш</span><strong data-prize></strong><p class="caption" data-delivery></p></div>
+        </div>
+        <button type="button" class="button button--secondary" data-close>Закрыть страницу · проверить письмо</button>
+        <details open>
+          <summary>Подарки в демо-заказе <span data-order-count></span></summary>
+          <ul data-order-list role="list"></ul>
+        </details>
+        <details open>
+          <summary>Выигранные скидки <span data-discount-count></span></summary>
+          <ul data-discount-list role="list"></ul>
+        </details>
+      </div>
+      <div class="imen-wheel__mail" data-inbox hidden>
+        <p class="caption">Предпросмотр письма · не отправляется</p>
+        <h2 class="h3" data-mail-subject></h2>
+        <p data-mail-body></p>
+        <button type="button" class="button button--primary" data-return>Вернуться к моей игре</button>
+      </div>
+      <p class="imen-wheel__status" data-status role="status" aria-atomic="true"></p>
+      <p class="caption imen-wheel__note">{{ section.settings.note | escape }}</p>
+    </div>
+    <div class="imen-wheel__pool">
+      <details open>
+        <summary>Пул призов · шансы и остатки <span data-total></span></summary>
+        <p class="caption">{{ section.settings.legend | escape }}</p>
+        <p class="caption">Тестовый пул. Получателей вероятности утвердим позже; сейчас проценты получают скидки по порядку.</p>
+        <div class="imen-wheel__table-wrap">
+          <table>
+            <caption class="visually-hidden">16 секторов колеса, вероятность выигрыша и остаток подарков</caption>
+            <thead><tr><th scope="col">Сектор / приз</th><th scope="col">Шанс</th><th scope="col">Остаток</th></tr></thead>
+            <tbody data-pool></tbody>
+          </table>
+        </div>
+      </details>
+      <div class="imen-wheel__test-actions">
+        <button type="button" class="button button--secondary" data-exhaust>Тест: Cat Eye закончился</button>
+        <button type="button" class="link underlined-link imen-wheel__reset" data-reset>Сбросить демо и остатки</button>
+      </div>
+    </div>
+    <noscript>Для демонстрации колеса включите JavaScript.</noscript>
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "IMEN wheel demo",
+  "tag": "section", "class": "section", "limit": 1,
+  "settings": [
+    { "type": "color_scheme", "id": "color_scheme", "label": "Color scheme", "default": "scheme-3" },
+    { "type": "text", "id": "heading", "label": "Заголовок", "default": "Wheel of Fortune" },
+    { "type": "textarea", "id": "description", "label": "Описание", "default": "За каждые 50 € после скидок — одна попытка. 16 секторов: 8 подарков и 8 скидок. Каждый прокрут приносит приз." },
+    { "type": "text", "id": "legend", "label": "Легенда", "default": "П1–П8 в таблице — подарки. Номиналы скидок указаны на секторах." },
+    { "type": "textarea", "id": "note", "label": "Примечание", "default": "Демонстрация: товары, заказы, промокоды и письма тестовые. Игра и остатки сохраняются в этом браузере. Реальные заказы не изменяются." }
+  ],
+  "enabled_on": { "templates": ["page"] },
+  "presets": [{ "name": "IMEN wheel demo" }]
+}
+{% endschema %}

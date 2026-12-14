@@ -1,0 +1,16 @@
+query WheelRewardInput {
+  cart {
+    cost { subtotalAmount { currencyCode } }
+    lines {
+      id
+      quantity
+      reward: attribute(key: "_imen_reward") { value }
+      cost { totalAmount { amount } }
+      merchandise {
+        __typename
+        ... on ProductVariant { id product { isGiftCard } }
+      }
+    }
+  }
+  discount { metafield(namespace: "$app:imen-wheel", key: "reward") { jsonValue } }
+}

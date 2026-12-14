@@ -1,0 +1,11 @@
+{
+  "sections": {
+    "main": {
+      "type": "imen-wheel-demo",
+      "settings": {
+        "color_scheme": "scheme-3"
+      }
+    }
+  },
+  "order": ["main"]
+}
