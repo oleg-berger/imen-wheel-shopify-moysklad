@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#181818">
+  <title>Колесо удачи — IMÉN Nails</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #181818;
+      --panel: #202020;
+      --line: #2a2a2a;
+      --white: #fff;
+      --muted: #c5c5c5;
+      --green: #43b280;
+      --ink: #121212;
+      --gold: #f3ca76;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-width: 320px;
+      min-height: 100vh;
+      margin: 0;
+      background:
+        radial-gradient(ellipse at 50% 34%, rgb(67 178 128 / 9%), transparent 42%),
+        var(--bg);
+      color: var(--white);
+      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    button { font: inherit; }
+
+    .topbar {
+      height: 72px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .brand {
+      color: var(--white);
+      font-size: 19px;
+      font-weight: 750;
+      letter-spacing: .19em;
+      text-decoration: none;
+    }
+
+    .brand span { color: var(--green); }
+
+    main {
+      width: min(1120px, 100%);
+      min-height: calc(100vh - 72px);
+      margin: 0 auto;
+      padding: 48px 32px 64px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(390px, .92fr);
+      align-items: center;
+      gap: clamp(32px, 7vw, 92px);
+    }
+
+    .intro { max-width: 490px; }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      margin: 0 0 20px;
+      color: var(--green);
+      font-size: 12px;
+      font-weight: 750;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+
+    .eyebrow::before {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 14px rgb(67 178 128 / 70%);
+      content: "";
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(38px, 5vw, 62px);
+      line-height: 1.04;
+      letter-spacing: -.045em;
+    }
+
+    h1 em {
+      color: var(--green);
+      font-style: normal;
+    }
+
+    .lede {
+      max-width: 420px;
+      margin: 22px 0 30px;
+      color: var(--muted);
+      font-size: 17px;
+      line-height: 1.65;
+    }
+
+    .attempts {
+      width: fit-content;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 15px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: rgb(255 255 255 / 3%);
+      color: var(--muted);
+    }
+
+    .attempt-count {
+      display: grid;
+      width: 32px;
+      height: 32px;
+      place-items: center;
+      border-radius: 50%;
+      background: var(--green);
+      color: var(--ink);
+      font-size: 20px;
+      font-weight: 800;
+    }
+
+    .prize-note {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-top: 30px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .sparkle { color: var(--gold); font-size: 20px; }
+
+    .game {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+
+    .wheel-wrap {
+      position: relative;
+      width: min(100%, 440px);
+      aspect-ratio: 1;
+      display: grid;
+      place-items: center;
+      isolation: isolate;
+      filter: drop-shadow(0 20px 36px rgb(0 0 0 / 45%));
+    }
+
+    .wheel-halo {
+      position: absolute;
+      inset: 3%;
+      border: 1px solid rgb(243 202 118 / 38%);
+      border-radius: 50%;
+      box-shadow: 0 0 34px rgb(67 178 128 / 13%), inset 0 0 28px rgb(243 202 118 / 8%);
+    }
+
+    .wheel-svg {
+      position: relative;
+      width: 92%;
+      height: 92%;
+      overflow: visible;
+      transform: rotate(0deg);
+      transform-origin: 50% 50%;
+    }
+
+    .pointer {
+      position: absolute;
+      z-index: 3;
+      top: 0;
+      left: 50%;
+      width: 42px;
+      height: 61px;
+      transform: translateX(-50%);
+      filter: drop-shadow(0 4px 5px rgb(0 0 0 / 55%));
+    }
+
+    .pointer svg { display: block; width: 100%; height: 100%; }
+
+    .spin-button {
+      min-width: 230px;
+      min-height: 54px;
+      margin-top: 20px;
+      padding: 14px 28px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--green);
+      box-shadow: 0 8px 26px rgb(67 178 128 / 22%);
+      color: var(--ink);
+      cursor: pointer;
+      font-weight: 800;
+      transition: transform .18s ease, box-shadow .18s ease, background .18s ease;
+    }
+
+    .spin-button:hover:not(:disabled) {
+      transform: translateY(-2px);
+      background: #54c38f;
+      box-shadow: 0 12px 30px rgb(67 178 128 / 32%);
+    }
+
+    .spin-button:focus-visible {
+      outline: 3px solid var(--white);
+      outline-offset: 4px;
+    }
+
+    .spin-button:disabled { cursor: wait; opacity: .7; }
+
+    .result {
+      min-height: 26px;
+      margin: 14px 12px 0;
+      color: var(--gold);
+      font-weight: 700;
+    }
+
+    .fine-print {
+      margin: 4px 0 0;
+      color: #929292;
+      font-size: 12px;
+    }
+
+    .prizes {
+      grid-column: 1 / -1;
+      width: min(520px, 100%);
+      margin: 42px auto 0;
+      border-top: 1px solid var(--line);
+      padding-top: 25px;
+    }
+
+    .prizes h2 {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: .13em;
+      text-transform: uppercase;
+    }
+
+    .prize-list {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px 20px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      text-align: left;
+    }
+
+    .prize-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .prize-list li::before {
+      flex: 0 0 5px;
+      width: 5px;
+      height: 5px;
+      margin-top: 6px;
+      border-radius: 50%;
+      background: var(--green);
+      content: "";
+    }
+
+    @media (max-width: 800px) {
+      main {
+        max-width: 600px;
+        grid-template-columns: 1fr;
+        gap: 32px;
+        padding: 42px 24px 52px;
+      }
+
+      .intro { margin: 0 auto; text-align: center; }
+      .eyebrow, .attempts { margin-left: auto; margin-right: auto; }
+      .lede { margin-left: auto; margin-right: auto; }
+      .prize-note { justify-content: center; }
+      .wheel-wrap { width: min(100%, 400px); }
+      .prizes { margin-top: 34px; }
+    }
+
+    @media (max-width: 420px) {
+      .topbar { height: 62px; }
+      main { min-height: calc(100vh - 62px); padding: 34px 18px 42px; }
+      h1 { font-size: 40px; }
+      .lede { font-size: 15px; }
+      .prize-list { gap: 9px 12px; }
+      .prize-list li { font-size: 11px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="IMÉN Nails">IMÉN <span>NAILS</span></a>
+  </header>
+
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <p class="eyebrow">Праздничная акция</p>
+      <h1 id="page-title">Спасибо<br>за ваш <em>заказ!</em></h1>
+      <p class="lede">Пусть праздники принесут приятные сюрпризы. Испытайте удачу и получите подарок от IMÉN Nails.</p>
+      <div class="attempts" aria-label="Количество попыток не ограничено">
+        <span class="attempt-count" aria-hidden="true">∞</span>
+        <span>попытки не ограничены</span>
+      </div>
+      <p class="prize-note"><span class="sparkle" aria-hidden="true">✦</span> Здесь каждый сектор — выигрышный</p>
+    </section>
+
+    <section class="game" aria-label="Колесо удачи">
+      <div class="wheel-wrap">
+        <div class="wheel-halo" aria-hidden="true"></div>
+        <div class="pointer" aria-hidden="true">
+          <svg viewBox="0 0 42 61">
+            <path d="M21 59 3 10Q1 3 9 3h24q8 0 6 7L21 59Z" fill="#f3ca76" stroke="#fff1c8" stroke-width="2"/>
+            <circle cx="21" cy="12" r="4" fill="#181818"/>
+          </svg>
+        </div>
+        <svg class="wheel-svg" id="wheel" viewBox="0 0 400 400" role="img" aria-label="Колесо с шестнадцатью призовыми секторами">
+          <g id="wheel-sectors"></g>
+          <g id="wheel-lights"></g>
+          <circle cx="200" cy="200" r="34" fill="#181818" stroke="#f3ca76" stroke-width="3"/>
+          <circle cx="200" cy="200" r="27" fill="#252525" stroke="#43b280" stroke-width="2"/>
+          <text x="200" y="198" text-anchor="middle" fill="#fff" font-size="9" font-weight="800" letter-spacing="1.2">IMÉN</text>
+          <text x="200" y="211" text-anchor="middle" fill="#43b280" font-size="6" font-weight="700" letter-spacing="1.1">NAILS</text>
+        </svg>
+      </div>
+
+      <button class="spin-button" id="spin" type="button">Крутить колесо</button>
+      <p class="result" id="result" role="status" aria-live="polite"></p>
+      <p class="fine-print" id="fine-print">Крутите и узнайте, какой подарок вам достанется</p>
+    </section>
+
+    <section class="prizes" aria-labelledby="prize-heading">
+      <h2 id="prize-heading">Возможные подарки</h2>
+      <ul class="prize-list" id="prize-list"></ul>
+    </section>
+  </main>
+
+  <script>
+    const prizes = [
+      { name: 'Лампа IMÉN PLUS Sensor Control', label: 'ЛАМПА' },
+      { name: 'Лампа для педикюра IMÉN', label: 'ПЕДИКЮР' },
+      { name: 'Подарочная карта 25 €', label: '25 €', gold: true },
+      { name: 'Набор гель-лаков Cat Eye', label: 'CAT EYE' },
+      { name: 'Color Collection — билдер-гели', label: 'COLOR' },
+      { name: 'Подарочная карта 50 €', label: '50 €', gold: true },
+      { name: 'Гель-лаки Christmas Glitter', label: 'GLITTER' },
+      { name: 'Топ IMÉN Shine', label: 'SHINE' },
+      { name: 'Подарочная карта 75 €', label: '75 €', gold: true },
+      { name: 'Билдер-гель IMÉN Pink 56 г', label: 'PINK' },
+      { name: 'Формы Imenka Matryoshka French', label: 'ФОРМЫ' },
+      { name: 'Подарочная карта 100 €', label: '100 €', gold: true },
+      { name: 'Бафы IMÉN 180/180', label: 'БАФЫ' },
+      { name: 'Rubber Base IMÉN Coat', label: 'BASE' },
+      { name: 'Подарочная карта 200 €', label: '200 €', gold: true },
+      { name: 'Пилки IMÉN 100/180', label: 'ПИЛКИ' }
+    ];
+
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const center = 200;
+    const radius = 177;
+    const sectorAngle = 360 / prizes.length;
+    const sectorGroup = document.querySelector('#wheel-sectors');
+    const lightGroup = document.querySelector('#wheel-lights');
+    const prizeList = document.querySelector('#prize-list');
+
+    function pointAt(angle, distance) {
+      const radians = angle * Math.PI / 180;
+      return [center + Math.cos(radians) * distance, center + Math.sin(radians) * distance];
+    }
+
+    prizes.forEach((prize, index) => {
+      const startAngle = -90 + index * sectorAngle;
+      const endAngle = startAngle + sectorAngle;
+      const start = pointAt(startAngle, radius);
+      const end = pointAt(endAngle, radius);
+      const path = document.createElementNS(svgNS, 'path');
+      path.setAttribute('d', `M ${center} ${center} L ${start[0]} ${start[1]} A ${radius} ${radius} 0 0 1 ${end[0]} ${end[1]} Z`);
+      path.setAttribute('fill', prize.gold ? (index % 2 ? '#72552a' : '#96743a') : (index % 2 ? '#205f45' : '#183d30'));
+      path.setAttribute('stroke', '#f3ca76');
+      path.setAttribute('stroke-opacity', '.65');
+      path.setAttribute('stroke-width', '1.2');
+      sectorGroup.append(path);
+
+      const middleAngle = startAngle + sectorAngle / 2;
+      const labelPosition = pointAt(middleAngle, 126);
+      let textAngle = middleAngle + 90;
+      if (textAngle > 90 && textAngle < 270) textAngle += 180;
+      const label = document.createElementNS(svgNS, 'text');
+      label.setAttribute('x', labelPosition[0]);
+      label.setAttribute('y', labelPosition[1]);
+      label.setAttribute('transform', `rotate(${textAngle} ${labelPosition[0]} ${labelPosition[1]})`);
+      label.setAttribute('fill', '#fff');
+      label.setAttribute('font-size', prize.label.length > 6 ? '7' : '8');
+      label.setAttribute('font-weight', '800');
+      label.setAttribute('letter-spacing', '.35');
+      label.setAttribute('text-anchor', 'middle');
+      label.setAttribute('dominant-baseline', 'middle');
+      label.textContent = prize.label;
+      sectorGroup.append(label);
+
+      const listItem = document.createElement('li');
+      listItem.textContent = prize.name;
+      prizeList.append(listItem);
+    });
+
+    for (let index = 0; index < 32; index++) {
+      const angle = -90 + index * (360 / 32);
+      const [x, y] = pointAt(angle, 187);
+      const light = document.createElementNS(svgNS, 'circle');
+      light.setAttribute('cx', x);
+      light.setAttribute('cy', y);
+      light.setAttribute('r', index % 2 ? '2.5' : '3.2');
+      light.setAttribute('fill', index % 2 ? '#f3ca76' : '#fff1c8');
+      lightGroup.append(light);
+    }
+
+    const wheel = document.querySelector('#wheel');
+    const spinButton = document.querySelector('#spin');
+    const result = document.querySelector('#result');
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let angle = 0;
+
+    spinButton.addEventListener('click', async () => {
+      if (spinButton.disabled) return;
+
+      spinButton.disabled = true;
+      result.textContent = '';
+      const winningSector = Math.floor(Math.random() * prizes.length);
+      const landingAngle = 360 * 5 - (winningSector + 0.5) * sectorAngle;
+      const targetAngle = angle - (angle % 360) + landingAngle;
+      const animation = wheel.animate(
+        [{ transform: `rotate(${angle}deg)` }, { transform: `rotate(${targetAngle}deg)` }],
+        { duration: reducedMotion.matches ? 1 : 4800, easing: 'cubic-bezier(.12,.72,.16,1)' }
+      );
+
+      await animation.finished;
+      angle = targetAngle;
+      wheel.style.transform = `rotate(${angle}deg)`;
+      result.textContent = `Поздравляем! Ваш приз — ${prizes[winningSector].name}`;
+      spinButton.disabled = false;
+      spinButton.textContent = 'Крутить ещё раз';
+    });
+  </script>
+</body>
+</html>
