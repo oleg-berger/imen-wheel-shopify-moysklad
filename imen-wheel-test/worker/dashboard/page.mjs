@@ -290,7 +290,7 @@ export function renderDashboard(data,params,nonce) {
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${tabs[view][0]} · IMÉN Wheel Dashboard</title>
     <style nonce="${nonce}">${styles}</style></head>
-    <body><div class="layout"><aside><div class="brand"><strong>IM<span>É</span>N</strong><span>Новогоднее колесо</span></div>
+    <body><div class="layout"><aside><div class="brand"><strong>IM<span>É</span>N</strong><span>Рождественское колесо</span></div>
     <nav aria-label="Разделы панели">${navigation}</nav>
     <div class="identity">${esc(d.identity)}${small(d.admin?'Администратор':'Только просмотр')}
       <a href="/cdn-cgi/access/logout" title="Выйти из Cloudflare Access">Выйти</a></div></aside>
