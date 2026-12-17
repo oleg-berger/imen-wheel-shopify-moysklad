@@ -6,6 +6,7 @@ import {deliverGift,issueCard,revokeCard} from './rewards.mjs';
 import {mailContent,writeCounter,handoff,optedIn,testRecipient} from './mail.mjs';
 import {telegram,telegramText} from './telegram.mjs';
 import {Jobs} from './jobs.mjs';
+import {gmail,reminderContent} from './gmail.mjs';
 
 export class Runner {
   constructor(storage,env) {
@@ -166,6 +167,10 @@ export class Runner {
     if (type === 'reminder') {
       if (!optedIn(contact)) return 'skipped';
       testRecipient(env,contact.email);
+      if (env.MAIL_PROVIDER === 'gmail') {
+        const reminder = reminderContent(snapshot.remaining,contact.statusPageUrl,meta.language,env.MAIL_FROM);
+        return gmail(env,contact.email,reminder,sending,meta.dueAt);
+      }
       if (env.FLOW_ENABLED !== 'true') throw fault('FLOW_CONFIG');
       kv.put('flow:'+id,true);
       await writeCounter(admin,meta,snapshot.remaining);
@@ -176,6 +181,7 @@ export class Runner {
     if (!['receipt','summary'].includes(type)) throw fault('INVALID_JOB');
     const message = mailContent(snapshot,awardId,contact.statusPageUrl,meta.language);
     if (!message) return 'skipped';
+    if (env.MAIL_PROVIDER === 'gmail') return gmail(env,contact.email,message,sending);
     testRecipient(env,contact.email);
     if (!env.MAIL_FROM || !env.EMAIL) throw fault('EMAIL_CONFIG');
     sending();

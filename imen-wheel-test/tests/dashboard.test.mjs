@@ -318,3 +318,22 @@ test('uninitialized campaign, pending retries, refunds, cancellations and addres
   assert.match(empty,/Пока нет оплаченных заказов/);
   assert.doesNotMatch(empty,/id="search"/);
 });
+
+test('four equal admins, one vacant slot, immediate peer revocation and no self-lockout',()=>{
+  const users=[admin,viewer,'third@example.test','fourth@example.test'];
+  const config={DASHBOARD_ADMIN:users.join(', '),DASHBOARD_VIEWERS:''};
+  const app=fixture(config);
+  for(const email of users){
+    assert.equal(app.rpc(email).role,'admin');
+    assert.equal(app.rpc(email).admins.length,3);
+    assert.equal(app.rpc(email,{type:'stock',sector:0,remaining:1,reason}).ok,true);
+  }
+  const change={type:'access',email:admin,enabled:false,reason};
+  assert.equal(app.rpc('fifth@example.test').status,403);
+  assert.equal(app.rpc(admin,change).status,403);
+  assert.equal(app.rpc(viewer,change).ok,true);
+  assert.equal(app.rpc(admin).status,403);
+  assert.equal(app.rpc(users[2],{...change,enabled:true}).ok,true);
+  assert.equal(app.rpc(admin).role,'admin');
+  assert.equal(fixture({...config,DASHBOARD_VIEWERS:viewer}).rpc(admin).status,403);
+});

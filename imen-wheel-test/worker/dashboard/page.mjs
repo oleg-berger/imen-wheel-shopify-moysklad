@@ -242,7 +242,7 @@ function settings(d) {
   const access = `<section>${title('Доступ сотрудников')}
     ${table(['Адрес','Роль','Статус','Действие'],[
       [esc(d.identity),'Администратор',badge('Активен','green'),'—'],
-      ...d.viewers.map(v=>[esc(v.email),'Просмотр',v.enabled ? badge('Активен','green') : badge('Отключён'),
+      ...[...(d.admins || []).map(v=>({...v,admin:true})),...d.viewers].map(v=>[esc(v.email),v.admin?'Администратор':'Просмотр',v.enabled ? badge('Активен','green') : badge('Отключён'),
         action(v.enabled?'Отозвать':'Разрешить',v.enabled?'Отозвать доступ':'Разрешить доступ',v.email,
           {type:'access',email:v.email,enabled:!v.enabled})]),
     ])}</section>`;

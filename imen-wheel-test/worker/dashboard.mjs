@@ -130,15 +130,15 @@ function validChange(action) {
 // before any writes. Exceptions after that point must escape for SQLite rollback.
 export function dashboardRpc({kv,env,identity,action,view,mutate}) {
   const environment = env.ENVIRONMENT;
-  const admin = mailbox(env.DASHBOARD_ADMIN);
+  const admins = [...new Set((env.DASHBOARD_ADMIN || '').split(',').map(mailbox))];
   const actor = mailbox(identity);
   const viewers = [...new Set((env.DASHBOARD_VIEWERS || '').split(',').filter(s => s.trim()).map(mailbox))];
-  if (!['dev','production'].includes(environment) || !actor || !admin ||
-      viewers.length > 4 || viewers.includes(null) || viewers.includes(admin)) return denied;
+  if (!['dev','production'].includes(environment) || !actor || admins.includes(null) ||
+      admins.length + viewers.length > 5 || viewers.includes(null) || viewers.some(v=>admins.includes(v))) return denied;
   const prefix = 'dashboard:' + environment + ':' + env.SHOP_DOMAIN + ':';
   const disabled = kv.get(prefix + 'disabled') ?? [];
-  const isAdmin = actor === admin;
-  if (!isAdmin && (!viewers.includes(actor) || disabled.includes(actor))) return denied;
+  const isAdmin = admins.includes(actor);
+  if (disabled.includes(actor) || (!isAdmin && !viewers.includes(actor))) return denied;
   if (!action || typeof action !== 'object' || Array.isArray(action)) return invalid;
   const total = isAdmin ? kv.get(prefix + 'count') ?? 0 : 0;
   if (action.type === 'view') {
@@ -146,6 +146,7 @@ export function dashboardRpc({kv,env,identity,action,view,mutate}) {
     if (!Number.isSafeInteger(page) || page < 1 || page > Math.max(1,Math.ceil(total/pageSize))) return invalid;
     const data = {...snapshot(view()),environment,identity:actor,role:isAdmin ? 'admin' : 'viewer',now:Date.now()};
     if (isAdmin) {
+      data.admins = admins.filter(email=>email!==actor).map(email=>({email,enabled:!disabled.includes(email)}));
       data.viewers = viewers.map(email => ({email,enabled:!disabled.includes(email)}));
       const last = total - (page-1)*pageSize;
       data.audit = {total,page,pages:Math.ceil(total/pageSize),entries:[]};
@@ -162,7 +163,7 @@ export function dashboardRpc({kv,env,identity,action,view,mutate}) {
   let change;
   if (type === 'access') {
     const email = mailbox(action.email);
-    if (!viewers.includes(email)) return denied;
+    if (email === actor || (!admins.includes(email) && !viewers.includes(email))) return denied;
     const before = !disabled.includes(email);
     if (before === action.enabled) return conflict;
     entry.email = email;

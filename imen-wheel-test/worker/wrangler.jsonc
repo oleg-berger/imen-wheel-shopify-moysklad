@@ -18,6 +18,7 @@
     "DEV_CLOSE": "2027-01-31T00:00:00Z",
     "DEV_SIMULATE_EUR": "true",
     "FLOW_ENABLED": "false",
+    "MAIL_PROVIDER": "gmail",
     "SHOP_DOMAIN": "direct-beauty-ol3u8zii.myshopify.com",
     "SHOPIFY_API_KEY": "00000000000000000000000000000000"
   },
