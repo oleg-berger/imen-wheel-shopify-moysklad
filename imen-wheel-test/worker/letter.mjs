@@ -1,3 +1,5 @@
+import {mailImage} from '../shared/public-assets.mjs';
+
 // Inline styles and presentation tables keep the order information usable without CSS or images.
 const greetings = {
   ru:['Рождественское колесо','Спасибо за заказ!','К Рождеству мы приготовили для вас подарки. Откройте свой заказ и прокрутите колесо. Каждая попытка принесёт подарок!','Поздравляем!','Вы выиграли сертификат IMÉN! Скопируйте промокод и введите его при оформлении следующего заказа.','Ваши подарки','Мы разыграли оставшиеся попытки за вас. Вот все подарки, которые вы получили за этот заказ.','С Рождеством!','Команда IMÉN','Промокод'],
@@ -43,9 +45,9 @@ export function letter({kind,lang,subject,cta,url,lines,items=[],rules}) {
   <table ${table} bgcolor="#eef1ee"><tr><td align="center" class="outer" style="padding:24px 10px">
   <!--[if mso]><table width="600" align="center"><tr><td><![endif]-->
   <table ${table} bgcolor="#ffffff" class="panel" style="border-radius:34px;overflow:hidden;width:100%;max-width:600px;font-family:Arial,sans-serif;color:${dark};table-layout:fixed">
-  ${row('<img class="brand" src="cid:wordmark@imen" width="96" alt="Imén Nails" style="display:block;margin:0 auto;width:96px;height:auto;border:0">','padding:19px 0 16px;text-align:center')}
+  ${row('<img class="brand" src="'+mailImage('wordmark')+'" width="96" alt="IMÉN Nails" style="display:block;margin:0 auto;width:96px;height:auto;border:0">','padding:19px 0 16px;text-align:center')}
   <tr><td class="art" style="padding:0 16px">
-    <img class="banner" alt="" src="cid:${kind}@imen" width="568" style="display:block;border:0;border-radius:24px;width:100%;height:auto;max-width:568px">
+    <img class="banner" alt="" src="${mailImage(kind)}" width="568" style="display:block;border:0;border-radius:24px;width:100%;height:auto;max-width:568px">
   </td></tr>
   <tr><td class="pad" dir="${dir}" align="${align}" style="padding:25px 7% 30px">
   <table ${table} style="table-layout:fixed;color:${dark};font:16px/25px Arial,sans-serif;text-align:${align}">

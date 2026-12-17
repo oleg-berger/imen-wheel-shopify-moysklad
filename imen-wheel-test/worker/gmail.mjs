@@ -1,4 +1,3 @@
-import artwork from '../notifications/holiday.json' with {type:'json'};
 import {letter} from './letter.mjs';
 import {fault} from './shopify.mjs';
 import {testRecipient} from './mail.mjs';
@@ -25,28 +24,17 @@ function subjectHeader(subject) {
 export function mime(from,to,message) {
   if (!mailbox.test(from) || !mailbox.test(to)) throw fault('EMAIL_CONFIG');
   const boundary = 'imen-' + crypto.randomUUID();
-  const image = Object.hasOwn(artwork,message.art) && artwork[message.art];
-  const related = 'related-'+boundary;
   const lines = [
     'From: =?UTF-8?B?SU3DiU4=?= <'+from+'>','To: '+to,
     'Subject: '+subjectHeader(message.subject),
     'Date: '+new Date().toUTCString(),'MIME-Version: 1.0',
     ...(message.reminder ? ['List-Unsubscribe: <mailto:'+from+'?subject=Unsubscribe>'] : []),
-    ...(image?['Content-Type: multipart/related; boundary="'+related+'"','','--'+related]:[]),
     'Content-Type: multipart/alternative; boundary="'+boundary+'"','',
   ];
   for (const [type,body] of [['plain',message.text],['html',message.html]]) {
     lines.push('--'+boundary,'Content-Type: text/'+type+'; charset=UTF-8','Content-Transfer-Encoding: base64','',encoded(body));
   }
   lines.push('--'+boundary+'--','');
-  if (image) {
-    for (const [cid,type,content] of [[message.art,'jpeg',image],['wordmark','png',artwork.wordmark]]) {
-      lines.push('--'+related,'Content-Type: image/'+type,'Content-Disposition: inline',
-        'Content-ID: <'+cid+'@imen>','Content-Transfer-Encoding: base64','',
-        content.match(/.{1,76}/g).join('\r\n'),'');
-    }
-    lines.push('--'+related+'--','');
-  }
   return base64(lines.join('\r\n')).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
 }
 

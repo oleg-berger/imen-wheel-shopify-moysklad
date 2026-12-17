@@ -4,6 +4,10 @@ import {canonicalOrderId, readBody, sessionClaims, validSignature, campaignDates
 import {Runner} from './tasks.mjs';
 import {handleDashboard,dashboardRpc} from './dashboard.mjs';
 import {wheelSvg,spinControlSvg} from '../wheel-svg.mjs';
+import {mailPaths} from '../shared/public-assets.mjs';
+import artwork from '../notifications/holiday.json' with {type:'json'};
+
+const mailAssets = new Map(Object.entries(mailPaths).map(([name,path])=>[path,name]));
 
 const cors = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'POST, OPTIONS',
   'Access-Control-Allow-Headers':'Authorization, Content-Type','Cache-Control':'no-store'};
@@ -114,6 +118,15 @@ export default {
   async fetch(request,env) {
     const url = new URL(request.url);
     const path = url.pathname;
+    const asset = mailAssets.get(path);
+    if (asset && (request.method === 'GET' || request.method === 'HEAD')) {
+      const body = request.method === 'HEAD' ? null : Uint8Array.from(atob(artwork[asset]), c=>c.charCodeAt(0));
+      return new Response(body,{headers:{
+        'Content-Type': asset === 'wordmark' ? 'image/png' : 'image/jpeg',
+        'Cache-Control':'public, max-age=86400',
+        'X-Content-Type-Options':'nosniff',
+      }});
+    }
     if (path === '/dashboard' || path.startsWith('/dashboard/')) return handleDashboard(request,env,object(env));
     if (request.method === 'GET' && ['/wheel-control.svg','/wheel.svg'].includes(path)) {
       const p = url.searchParams;

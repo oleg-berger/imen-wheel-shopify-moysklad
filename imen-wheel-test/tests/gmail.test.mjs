@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {gmail,reminderContent,mime} from '../worker/gmail.mjs';
-import {fixture} from './fixtures/winter-runtime.mjs';
+import {fixture,worker} from './fixtures/winter-runtime.mjs';
+import art from '../notifications/holiday.json' with {type:'json'};
 const from='sender@example.test',to='buyer@example.test';
 const credentials={MAIL_PROVIDER:'gmail',MAIL_FROM:from,GMAIL_CLIENT_ID:'id',GMAIL_CLIENT_SECRET:'secret',GMAIL_REFRESH_TOKEN:'refresh'};
 test('Gmail dev restricts recipients and identity, no sends past deadline',async t=>{
@@ -39,7 +40,7 @@ test('Gmail replaces both Flow and transactional transport, only opted-in remind
   for(const m of messages)assert.ok(m.includes('To: '+to));
 });
 
-test('holiday artwork is embedded once and matches the CID in each Gmail message', async()=>{
+test('holiday artwork is displayed in the HTML without any image attachments', async()=>{
   const {mailContent}=await import('../worker/mail.mjs');
   const url='https://example.test/order?key=abc&b=2';
   const history=[{id:'1',kind:'card',sector:11,mode:'manual',status:'issued',code:'IMEN-TEST',expiresAt:Date.now()+90000},
@@ -47,11 +48,16 @@ test('holiday artwork is embedded once and matches the CID in each Gmail message
   for(const lang of ['ru','en','de','fr','es','he']){
     for(const message of [reminderContent(2,url,lang,from),mailContent({history},'1',url,lang),mailContent({history},null,url,lang)]){
       const raw=Buffer.from(mime(from,to,message),'base64url').toString();
-      assert.ok(raw.includes('Content-ID: <'+message.art+'@imen>'));
-      assert.ok(message.html.includes('cid:'+message.art+'@imen'));
+      const images = [...message.html.matchAll(/<img [^>]*src="([^"]+)"/g)].map(m=>new URL(m[1]));
+      assert.equal(images.length,2);
+      assert.deepEqual(images.map(u=>u.pathname),['/mail/v1/wordmark.png','/mail/v1/'+message.art+'.jpg']);
+      assert.ok(images.every(u=>u.protocol==='https:' && !u.search && !u.hash));
       assert.ok(message.html.includes('key=abc&amp;b=2'));
-      assert.equal(raw.match(/Content-Type: image\/jpeg/g).length,1);
-      assert.match(raw,/multipart\/related/);
+      assert.doesNotMatch(raw,/Content-ID:|Content-Disposition:|Content-Type: image\/|multipart\/related/i);
+      assert.doesNotMatch(message.html,/cid:/);
+      assert.equal(raw.match(/Content-Type: text\//g).length,2);
+      const html=raw.split('Content-Type: text/html;')[1].split('\r\n\r\n')[1].split('\r\n--')[0];
+      assert.equal(Buffer.from(html,'base64').toString(),message.html);
       assert.match(raw,/multipart\/alternative/);
       assert.ok(!message.html.includes('data:image/'));
       assert.ok(message.text.includes(url));
@@ -60,9 +66,28 @@ test('holiday artwork is embedded once and matches the CID in each Gmail message
   }
 });
 
+test('public mail artwork serves only the four approved images without customer data',async()=>{
+  for(const name of ['wordmark','wheel','card','gift']){
+    const logo=name==='wordmark';
+    const src='https://test/mail/v1/'+name+(logo?'.png':'.jpg');
+    for(const method of ['GET','HEAD']){
+      const res=await worker.fetch(new Request(src,{method}),{});
+      assert.equal(res.status,200);
+      assert.equal(res.headers.get('Content-Type'),logo?'image/png':'image/jpeg');
+      assert.match(res.headers.get('Cache-Control'),/public/);
+      assert.equal(res.headers.has('Set-Cookie'),false);
+      const bytes=Buffer.from(await res.arrayBuffer());
+      assert.equal(bytes.toString('base64'),method==='GET'?art[name]:'');
+    }
+    assert.equal((await worker.fetch(new Request(src,{method:'POST'}),{})).status,404);
+  }
+  for(const name of ['constructor.jpg','wordmark.jpg','gift.png','holiday.json','unknown.jpg']){
+    assert.equal((await worker.fetch(new Request('https://test/mail/v1/'+name),{})).status,404);
+  }
+});
+
 test('Christmas copy, original Imén Nails mark, rounded layout and clean reminder body',async()=>{
   const {mailContent}=await import('../worker/mail.mjs');
-  const {default:art}=await import('../notifications/holiday.json',{with:{type:'json'}});
   const url='https://example.test/orders/1';
   const oldCopy=/Новогод|Нового года|Если не успеете|If you miss a turn|Übrige Drehungen|Nous jouerons|Si te quedan giros|אם יישארו סיבובים|mailto:|Отписаться|Unsubscribe/i;
   for(const sample of ['Новогоднее колесо','Если не успеете сыграть','mailto:demo@example.test?subject=Unsubscribe']) assert.match(sample,oldCopy);
@@ -75,12 +100,11 @@ test('Christmas copy, original Imén Nails mark, rounded layout and clean remind
         assert.ok(part.includes(name));
         assert.doesNotMatch(part,oldCopy);
       }
-      assert.match(message.html,/cid:wordmark@imen/);
+      assert.match(message.html,/\/mail\/v1\/wordmark\.png/);
       assert.match(message.html,/border-radius:34px/);
       assert.match(message.html,/border-radius:40px/);
       const raw=Buffer.from(mime(from,to,message),'base64url').toString();
-      assert.equal(raw.split('Content-ID: <wordmark@imen>').length,2);
-      assert.ok(raw.replaceAll('\r\n','').includes(art.wordmark));
+      assert.ok(!raw.replaceAll('\r\n','').includes(art.wordmark));
       const chunks=raw.match(/Subject: (.*?)\r\nDate:/s)[1].split('\r\n ');
       assert.ok(chunks.every(s=>s.length<=75));
       assert.equal(chunks.map(s=>Buffer.from(s.slice(10,-2),'base64').toString()).join(''),message.subject);

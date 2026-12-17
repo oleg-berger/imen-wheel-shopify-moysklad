@@ -21,18 +21,13 @@ function language() {
 
 function WheelImage({ ui, sector, turn, won, control, disabled, onSpin }) {
   const {lang, t} = ui;
-  const [reload, setReload] = useState(0);
-  // Shopify has no image error event. Keep actions usable during slow loads.
-  const src = wheelImage(lang, sector, turn, won, reload);
+  const src = wheelImage(lang, sector, turn, won);
   return <s-stack gap="small" alignItems="center">
-    {control && <s-button variant="primary" disabled={disabled} onClick={onSpin}>
-      {t(control)}
-    </s-button>}
     <s-box inlineSize="100%" maxInlineSize="600px" borderRadius="base" overflow="hidden">
       <s-image key={src} src={src} inlineSize="auto" loading="eager" alt={t('wheelAlt')} />
     </s-box>
-    {!turn && <s-button variant="secondary" disabled={disabled} onClick={() => setReload(Date.now())}>
-      {t('reloadImage')}
+    {control && <s-button variant="primary" disabled={disabled} onClick={onSpin}>
+      {t(control)}
     </s-button>}
   </s-stack>;
 }

@@ -3,6 +3,7 @@ import {writeFileSync} from 'node:fs';
 import {reminderContent} from '../worker/gmail.mjs';
 import {mailContent} from '../worker/mail.mjs';
 import art from '../notifications/holiday.json' with {type:'json'};
+import {mailImage} from '../shared/public-assets.mjs';
 
 const now=Date.parse('2026-12-20T14:00:00Z');
 const url='https://example.test/order';
@@ -15,7 +16,8 @@ const samples={};
 for(const lang of ['ru','en','de','fr','es','he']){
   samples[lang]=[reminderContent(2,url,lang,'demo@example.test'),mailContent({history},'1',url,lang,now),mailContent({history},null,url,lang,now)];
 }
-const data=JSON.stringify({samples,art}).replaceAll('<','\\u003c');
+const images=Object.fromEntries(Object.keys(art).map(name=>[name,mailImage(name)]));
+const data=JSON.stringify({samples,art,images}).replaceAll('<','\\u003c');
 const page=`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IMÉN · Рождественские письма</title>
 <style>
@@ -36,7 +38,7 @@ iframe{border:none;width:100%;display:block}
 <div class="bar"><button>Компьютер</button><button>Телефон</button></div>
 <main><h1></h1><p>Предпросмотр · Пример заказа · Ссылки отключены</p><iframe title="Письмо"></iframe></main>
 <script>
-const {samples,art}=${data};
+const {samples,art,images}=${data};
 let id=0;
 const q=s=>document.querySelector(s),frame=q('iframe');
 function size(){frame.style.height=frame.contentDocument.body.offsetHeight+15+'px'}
@@ -45,8 +47,8 @@ const msg=samples[q('select').value][id];
 q('h1').textContent=msg.subject;
 document.querySelectorAll('nav button').forEach((b,i)=>{b.classList.toggle('on',i===id);b.onclick=()=>{id=i;show()}});
 frame.onload=()=>{frame.contentDocument.addEventListener('click',e=>e.preventDefault());size()};
-frame.srcdoc=msg.html.replace('cid:wordmark@imen','data:image/png;base64,'+art.wordmark)
-  .replace('cid:'+msg.art+'@imen','data:image/jpeg;base64,'+art[msg.art]);
+frame.srcdoc=msg.html.replace(images.wordmark,'data:image/png;base64,'+art.wordmark)
+  .replace(images[msg.art],'data:image/jpeg;base64,'+art[msg.art]);
 }
 document.querySelectorAll('.bar button').forEach((b,i)=>{b.classList.toggle('on',!i);b.onclick=()=>{q('.bar .on').classList.remove('on');b.classList.add('on');q('main').classList.toggle('mobile',!!i);requestAnimationFrame(size)}});
 q('select').onchange=show;window.onresize=size;show();

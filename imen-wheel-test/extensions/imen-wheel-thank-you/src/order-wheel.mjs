@@ -1,12 +1,12 @@
 import {wheelLanguage} from '../../../wheel-language.mjs';
 import {showcaseReadyMs, wheelOrder} from '../../../shared/wheel-layout.mjs';
 
-export const appUrl = 'https://direct-beauty-imen-wheel-test.bergersport99.workers.dev';
+import {appUrl} from '../../../shared/public-assets.mjs';
+export {appUrl};
 
-export function wheelImage(lang, sector, turn, won, reload = 0) {
+export function wheelImage(lang, sector, turn, won) {
   const url = new URL('/wheel.svg', appUrl);
   url.searchParams.set('v', 'winter-26-ui5');
-  if (reload) url.searchParams.set('reload', String(reload));
   url.searchParams.set('lang', lang);
   url.searchParams.set('sector', String(sector));
   if (turn) {
