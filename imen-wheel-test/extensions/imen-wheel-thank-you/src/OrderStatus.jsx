@@ -1,7 +1,7 @@
 import '@shopify/ui-extensions/preact';
 import { render } from 'preact';
 import { useState } from 'preact/hooks';
-import { OrderWheel, Preview, isCampaignShop } from './Wheel.jsx';
+import { OrderWheel, Preview, isCampaignShop, t } from './Wheel.jsx';
 
 export default function extension() {
   render(<OrderStatus />, document.body);
@@ -22,10 +22,10 @@ function OrderStatus() {
       finally { setOpeningLogin(false); }
     }
     return <s-stack gap="base">
-      <s-text>Войдите, чтобы увидеть попытки и выигрыши по этому заказу.</s-text>
-      <s-button loading={openingLogin} onClick={signIn}>Войти в аккаунт</s-button>
+      <s-text>{t('signInHint')}</s-text>
+      <s-button loading={openingLogin} onClick={signIn}>{t('signIn')}</s-button>
     </s-stack>;
   }
-  if (!orderId) return <s-text>Загружаем заказ…</s-text>;
+  if (!orderId) return <s-text>{t('loading')}</s-text>;
   return <OrderWheel key={orderId} orderId={orderId} checkoutToken={checkoutToken} />;
 }

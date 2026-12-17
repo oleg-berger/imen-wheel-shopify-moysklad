@@ -190,14 +190,18 @@ export default {
   async fetch(request,env) {
     const url=new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/wheel-control.svg') {
-      return new Response(spinControlSvg(url.searchParams.get('state')), {
+      return new Response(spinControlSvg(url.searchParams.get('state'), url.searchParams.get('lang'), listPrizes()), {
         headers: {'Content-Type': 'image/svg+xml', 'Cache-Control': 'public,max-age=300'},
       });
     }
-    if (request.method==='GET' && url.pathname==='/wheel.svg') {
-      const sector=Number(url.searchParams.get('sector')||0);
-      return new Response(wheelSvg(Number.isInteger(sector)&&sector>=0&&sector<16?sector:0,listPrizes(),url.searchParams.get('motion')==='spin',Number(url.searchParams.get('from'))),{
-        headers:{'Content-Type':'image/svg+xml','Cache-Control':'public,max-age=300'}});
+    if (request.method === 'GET' && url.pathname === '/wheel.svg') {
+      const sector = Number(url.searchParams.get('sector'));
+      const from = Number(url.searchParams.get('from'));
+      const motion = url.searchParams.get('motion');
+      const target = Number.isInteger(sector) && sector >= 0 && sector < 16 ? sector : 0;
+      return new Response(wheelSvg(target, listPrizes(), motion, from, url.searchParams.get('lang')), {
+        headers: {'Content-Type': 'image/svg+xml', 'Cache-Control': 'public,max-age=300'},
+      });
     }
     if (['GET','POST'].includes(request.method) && url.pathname==='/storefront/cart') return cartPage(request,env);
     const paid=url.pathname==='/webhooks/orders-paid';
