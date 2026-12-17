@@ -52,4 +52,12 @@ test('Shopify shipping country controls payment, reload, and spin even if the cl
   assert.equal(result.prizes.filter(p => p.shippingRestricted && p.chance === 0).length, 7);
   assert.deepEqual((await play('spin')).history, result.history);
   assert.equal((await play('state')).remaining, 1);
+  order.shippingAddress = {countryCodeV2:'KZ'};
+  input.requestId = 'wheel-spin-2';
+  const changed = await play('spin');
+  assert.deepEqual(changed.prizes.filter(p => p.shippingRestricted).map(p => p.skus), [['6961136624178']]);
+  assert.equal(changed.prizes.find(p => p.skus.includes('6961136624178')).chance, 0);
+  assert.equal(changed.history[0].id, result.history[0].id);
+  assert.equal(changed.history[1].prizeId, 'gift-3');
+  assert.equal(changed.remaining, 0);
 });

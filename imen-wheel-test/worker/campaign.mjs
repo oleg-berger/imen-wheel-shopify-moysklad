@@ -26,10 +26,27 @@ const catalog = [
 ];
 const limits = catalog.map(p => p.limit);
 const totalUnits = limits.reduce((sum, limit) => sum + limit, 0);
-// Worksheet prize numbers 3–8 and 10, including all variants of each set.
-const excludedIds = new Set(['gift-3','gift-4','gift-5','gift-6','gift-7','gift-8','gift-10']);
-const excluded = catalog.map(p => excludedIds.has(p.id));
-const excludedUnits = limits.reduce((sum, n, i) => excluded[i] ? sum + n : sum, 0);
+const chemicalPrizes = new Set(['gift-3','gift-4','gift-5','gift-6','gift-7','gift-8','gift-10']);
+const shippingRules = [
+  {
+    id: 'chemicals',
+    countries: ['SI','IL'],
+    excludes: prize => chemicalPrizes.has(prize.id),
+  },
+  {
+    id: 'pedicureLamp',
+    countries: ['AE','KW','QA','SA','EG','AU','NZ','SG','IN','ID','AM',
+      'AZ','KZ','AR','BO','BR','CL','CO','EC','MX','GB','MT'],
+    excludes: prize => prize.skus.includes('6961136624178'),
+  },
+];
+
+function storedRule(entry) {
+  // Older SI/IL reservations stored only a boolean.
+  const id = entry?.shippingRule ?? (entry?.restricted ? 'chemicals' : null);
+  return shippingRules.find(rule => rule.id === id);
+}
+
 const giftValidity = 30 * 24 * 60 * 60 * 1000;
 const inventoryKey = 'wheel:v3:inventory';
 const orderKey = orderId => 'wheel:v3:order:' + orderId;
@@ -38,13 +55,14 @@ function inventory(storage) {
   return storage.get(inventoryKey) ?? { stock: [...limits], holds: [], fixtureAssigned: false };
 }
 
-function weightedPrizes(stock, restricted = false) {
+function weightedPrizes(stock, rule) {
   // In these integer units 152 is one percentage point and 15200 is 100%.
-  const weights = limits.map((limit, i) => stock[i] > 0 && !(restricted && excluded[i]) ? limit * 100 : 0);
-  const availableCards = catalog.filter(p => p.kind === 'card' && stock[p.sector] > 0);
+  const excluded = catalog.map(p => rule?.excludes(p) ?? false);
+  const weights = limits.map((limit, i) => stock[i] > 0 && !excluded[i] ? limit * 100 : 0);
+  const availableCards = catalog.filter(p => p.kind === 'card' && weights[p.sector] > 0);
   if (availableCards.length) {
     for (const p of catalog) {
-      if (stock[p.sector] > 0 || (restricted && excluded[p.sector])) continue;
+      if (stock[p.sector] > 0 || excluded[p.sector]) continue;
       const freed = p.limit * 100;
       const parts = Math.max(1, Math.floor(freed / totalUnits));
       for (let i = 0; i < parts; i++) {
@@ -55,11 +73,12 @@ function weightedPrizes(stock, restricted = false) {
   }
   const total = weights.reduce((sum, weight) => sum + weight, 0);
   // Keep the shipping share separate from the usual sold-out transfer to cards.
-  const freed = restricted ? 100 * excludedUnits / totalUnits : 0;
+  const excludedUnits = limits.reduce((sum, n, i) => excluded[i] ? sum + n : sum, 0);
+  const freed = 100 * excludedUnits / totalUnits;
   const recipients = weights.filter(weight => weight > 0).length;
   return catalog.map(p => ({
     ...p, skus: [...p.skus], variants: [...p.variants],
-    remaining: stock[p.sector], shippingRestricted: restricted && excluded[p.sector],
+    remaining: stock[p.sector], shippingRestricted: excluded[p.sector],
     chance: weights[p.sector] ? (100 - freed) * weights[p.sector] / total + freed / recipients : 0,
   }));
 }
@@ -72,10 +91,10 @@ function unexpired(deadline, now) {
   return deadline === null || now < deadline;
 }
 
-function freeEligibleUnits(pool, now) {
-  const stock = pool.stock.reduce((sum, n, i) => excluded[i] ? sum : sum + n, 0);
+function freeEligibleUnits(pool, now, rule) {
+  const stock = pool.stock.reduce((sum, n, i) => rule.excludes(catalog[i]) ? sum : sum + n, 0);
   return pool.holds.reduce((left, hold) =>
-    hold.restricted && unexpired(hold.deadline, now) ? left - hold.remaining : left, stock);
+    storedRule(hold) === rule && unexpired(hold.deadline, now) ? left - hold.remaining : left, stock);
 }
 
 function snapshot(order, pool, now) {
@@ -86,12 +105,18 @@ function snapshot(order, pool, now) {
     }
     return award;
   });
-  // Other countries can draw any item until the last eligible units are promised to SI/IL.
-  const stock = !order?.restricted && freeEligibleUnits(pool, now) === 0
-    ? pool.stock.map((n, i) => excluded[i] ? n : 0) : pool.stock;
+  const rule = storedRule(order);
+  // Both exclusion lists are disjoint. Once a group needs every eligible unit,
+  // other groups can only draw prizes that this group cannot receive.
+  let stock = pool.stock;
+  for (const other of shippingRules) {
+    if (other !== rule && freeEligibleUnits(pool, now, other) === 0) {
+      stock = stock.map((n, i) => other.excludes(catalog[i]) ? n : 0);
+    }
+  }
   return {
     allocated: order?.allocated ?? 0, remaining, history,
-    deadline: order?.deadline ?? null, prizes: weightedPrizes(stock, order?.restricted),
+    deadline: order?.deadline ?? null, prizes: weightedPrizes(stock, rule),
   };
 }
 
@@ -105,22 +130,23 @@ export function reserve(storage, orderId, attempts, {fixture = false, now = Date
   if (!Number.isSafeInteger(now) || (deadline !== null && !Number.isSafeInteger(deadline))) throw Error('Invalid time');
   const pool = inventory(storage);
   const previous = storage.get(orderKey(orderId));
-  const restricted = shippingCountry == null
-    ? !!previous?.restricted : ['SI','IL'].includes(shippingCountry.trim().toUpperCase());
-  if (previous && (restricted === !!previous.restricted || !unexpired(previous.deadline, now))) {
+  const country = shippingCountry?.trim().toUpperCase();
+  const rule = country ? shippingRules.find(r => r.countries.includes(country)) : storedRule(previous);
+  if (previous && (rule === storedRule(previous) || !unexpired(previous.deadline, now))) {
     return snapshot(previous, pool, now);
   }
   // Replace a changed destination's hold, preserving its deadline and already spent attempts.
   pool.holds = pool.holds.filter(hold => hold.orderId !== orderId && unexpired(hold.deadline, now));
   const stockLeft = pool.stock.reduce((sum, n) => sum + n, 0);
   const reserved = pool.holds.reduce((sum, hold) => sum + hold.remaining, 0);
-  const capacity = restricted ? Math.min(stockLeft - reserved, freeEligibleUnits(pool, now)) : stockLeft - reserved;
+  const capacity = rule ? Math.min(stockLeft - reserved, freeEligibleUnits(pool, now, rule)) : stockLeft - reserved;
   const expires = previous ? previous.deadline : deadline;
   const remaining = unexpired(expires, now) ? Math.min(previous?.remaining ?? attempts, capacity) : 0;
-  const demo = !previous && !restricted && fixture === true && remaining >= 2 && !pool.fixtureAssigned;
+  const demo = !previous && !rule && fixture === true && remaining >= 2 && !pool.fixtureAssigned;
   const history = previous?.history ?? [];
-  const order = {allocated: history.length + remaining, remaining, deadline: expires, fixture: demo, restricted, history};
-  if (remaining) pool.holds.push({orderId, remaining, deadline: expires, restricted});
+  const shippingRule = rule?.id ?? null;
+  const order = {allocated: history.length + remaining, remaining, deadline: expires, fixture: demo, shippingRule, history};
+  if (remaining) pool.holds.push({orderId, remaining, deadline: expires, shippingRule});
   if (demo) pool.fixtureAssigned = true;
   storage.put(inventoryKey, pool);
   storage.put(orderKey(orderId), order);
