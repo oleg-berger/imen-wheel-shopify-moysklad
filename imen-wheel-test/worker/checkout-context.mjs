@@ -66,7 +66,9 @@ export function campaignDates(ianaTimezone, env = {}) {
   }
   const dev = env.ENVIRONMENT === 'dev';
   const start = dev ? Date.parse(env.DEV_START) : midnight('2026-12-18');
-  const close = dev ? Date.parse(env.DEV_CLOSE) : midnight('2027-01-01');
+  // The closing instant is exclusive. Advance the calendar date before applying the shop offset.
+  const nextDay = new Date('2026-12-31T24:00:00Z');
+  const close = dev ? Date.parse(env.DEV_CLOSE) : midnight(nextDay.toISOString().slice(0,10));
   const launch = Date.parse(env.RELEASE_AT);
   if (!(start < close) || (env.ENVIRONMENT && !Number.isFinite(launch))) throw Error('Invalid campaign dates');
   return {

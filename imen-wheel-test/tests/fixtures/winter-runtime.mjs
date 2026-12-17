@@ -44,7 +44,7 @@ export function fixture(t,{production=false,now=start}={}) {
   const shops = new Map(), mail = [], notices = [], reminders = new Map(), fields = new Map();
   const env = {
     ENVIRONMENT:production?'production':'dev',SHOP_DOMAIN:'test-shop.myshopify.com',
-    DEV_START:'2026-12-01T00:00:00Z',DEV_CLOSE:'2027-01-01T00:00:00Z',RELEASE_AT:'2026-12-01T00:00:00Z',
+    DEV_START:'2026-12-01T00:00:00Z',DEV_CLOSE:'2026-12-31T24:00:00Z',RELEASE_AT:'2026-12-01T00:00:00Z',
     SHOPIFY_API_SECRET:'test-secret',SHOPIFY_API_KEY:'dev-client',TELEGRAM_BOT_TOKEN:'fake',TELEGRAM_CHAT_ID:'-1',
     MAIL_FROM:'fixture@example.test',EMAIL:{async send(message){mail.push(message);}},
     FLOW_ENABLED:'true',DEV_EMAILS:'buyer@example.test',WHEEL:{getByName(){return app;}},

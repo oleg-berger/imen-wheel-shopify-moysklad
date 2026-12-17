@@ -17,5 +17,12 @@ test('signed sessions are scoped to this app, shop and checkout or customer',asy
   assert.equal(customerOwnsOrder(order,'other',claims.sub),false);
   assert.equal(customerOwnsOrder(order,null,null),false);
   assert.equal(await validSignature('fixture',hmac('webhook','base64'),Buffer.from('changed')),false);
-  assert.equal(campaignDates('Europe/Berlin').close,Date.parse('2026-12-31T23:00:00Z'));
+});
+
+test('campaign includes December 18 through December 31 in shop time',()=>{
+  for (const [zone,offset] of [['Europe/Berlin','+01:00'],['Asia/Kolkata','+05:30'],['America/New_York','-05:00']]) {
+    const {start,close} = campaignDates(zone);
+    assert.equal(start,Date.parse('2026-12-18T00:00:00'+offset));
+    assert.equal(close-1,Date.parse('2026-12-31T23:59:59.999'+offset));
+  }
 });
