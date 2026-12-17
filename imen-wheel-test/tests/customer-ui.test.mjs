@@ -41,6 +41,21 @@ function session(t, replies) {
   return {client, calls, views, last: () => views.at(-1), tick};
 }
 
+test('T17 artwork can be retried independently of the native spin button and order', () => {
+  const view = file('src/Wheel.jsx');
+  const face = view.slice(view.indexOf('function WheelImage'), view.indexOf('function Invite'));
+  assert.match(face, /<s-button[^>]*onClick=\{onSpin\}[^>]*>\s*\{t\(control\)\}/);
+  assert.ok(face.indexOf('onClick={onSpin}') < face.indexOf('<s-image'));
+  assert.match(face, /inlineSize="auto" loading="eager"/);
+  assert.doesNotMatch(view, /wheel-control\.svg|s-clickable/);
+  const original = new URL(wheelImage('en', 3, null, true));
+  const retry = new URL(wheelImage('en', 3, null, true, 1234));
+  assert.equal(retry.searchParams.get('reload'), '1234');
+  retry.searchParams.delete('reload');
+  assert.equal(retry.href, original.href);
+  for (const lang of ['ru','en','es','fr','de','he']) assert.ok(orderLanguage(lang).t('reloadImage').trim());
+});
+
 test('T17 both targets use the same order UI and delegate eligibility to the server', () => {
   const config = file('shopify.extension.toml').replaceAll('\r\n', '\n');
   for (const [name, target, orderKey] of [

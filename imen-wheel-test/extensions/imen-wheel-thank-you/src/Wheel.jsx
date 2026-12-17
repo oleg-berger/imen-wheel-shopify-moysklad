@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 
 import { showcaseReadyMs, wheelOrder } from '../../../shared/wheel-layout.mjs';
 import { prizeName } from '../../../worker/locales.mjs';
-import { appUrl, availability, awardStatus, canSpin, orderLanguage, requestWheel, wheelImage, wheelSession } from './order-wheel.mjs';
+import { availability, awardStatus, canSpin, orderLanguage, requestWheel, wheelImage, wheelSession } from './order-wheel.mjs';
 
 const modalId = 'imen-order-wheel';
 
@@ -19,29 +19,21 @@ function language() {
   return shopify.localization.extensionLanguage.value.isoCode;
 }
 
-function controlImage(state, lang) {
-  const url = new URL('/wheel-control.svg', appUrl);
-  url.searchParams.set('v', 'winter-26');
-  url.searchParams.set('lang', lang);
-  url.searchParams.set('state', state);
-  return url.href;
-}
-
 function WheelImage({ ui, sector, turn, won, control, disabled, onSpin }) {
   const {lang, t} = ui;
-  // Keep this image mounted through the spin, confetti and prize reveal.
-  const face = <s-image src={wheelImage(lang, sector, turn, won)} loading="eager" aspectRatio="600/510" alt={t('wheelAlt')} />;
-  return <s-stack alignItems="center">
-    <s-box inlineSize="100%" maxInlineSize="610px" borderRadius="base" overflow="hidden">
-      <s-stack gap="none">
-        {control && !disabled && !turn ? <s-clickable inlineSize="100%" onClick={onSpin} accessibilityLabel={t(control)}>
-          {face}
-        </s-clickable> : face}
-        {control && <s-clickable inlineSize="100%" disabled={disabled} onClick={onSpin} accessibilityLabel={t(control)}>
-          <s-image src={controlImage(control, lang)} aspectRatio="630/48" alt={t(control)} />
-        </s-clickable>}
-      </s-stack>
+  const [reload, setReload] = useState(0);
+  // Shopify has no image error event. Keep actions usable during slow loads.
+  const src = wheelImage(lang, sector, turn, won, reload);
+  return <s-stack gap="small" alignItems="center">
+    {control && <s-button variant="primary" disabled={disabled} onClick={onSpin}>
+      {t(control)}
+    </s-button>}
+    <s-box inlineSize="100%" maxInlineSize="600px" borderRadius="base" overflow="hidden">
+      <s-image key={src} src={src} inlineSize="auto" loading="eager" alt={t('wheelAlt')} />
     </s-box>
+    {!turn && <s-button variant="secondary" disabled={disabled} onClick={() => setReload(Date.now())}>
+      {t('reloadImage')}
+    </s-button>}
   </s-stack>;
 }
 
@@ -49,9 +41,8 @@ function Invite({ ui, remaining, playable, notice = '', onShow = undefined, chil
   const {lang, dir, t} = ui;
   return <s-box padding="base" background="subdued" borderRadius="base">
     <s-stack gap="base">
-      {playable
-        ? <s-image src={controlImage('invite', lang)} aspectRatio="620/186" alt={[t('campaign'), t('eligible'), t('pitch')].join(' ')} />
-        : <s-heading>{t('campaign')}</s-heading>}
+      <s-heading>IMÉN · {t('campaign')}</s-heading>
+      {playable && <s-paragraph lang={lang} dir={dir}>{t('pitch')}</s-paragraph>}
       <s-text lang={lang} dir={dir}>{t('remaining', {number: remaining})}</s-text>
       {notice && <s-paragraph lang={lang} dir={dir}>{t(notice)}</s-paragraph>}
       <s-button variant="primary" command="--show" commandFor={modalId}>
@@ -74,8 +65,7 @@ function PrizeList({ ui, history, prizes = undefined }) {
           const won = history.some(entry => entry.sector === sector);
           const reason = availability(prizes?.find(item => item.sector === sector));
           return <s-stack key={sector} gap="none">
-            <s-image src={controlImage('tile-' + sector, lang)}
-              aspectRatio="266/65" alt={prizeName({sector}, lang)} />
+            <s-text lang={lang} dir={dir} type="strong">{prizeName({sector}, lang)}</s-text>
             {won && <s-text lang={lang} dir={dir}>✓ {t('wonByYou')}</s-text>}
             {reason && <s-text lang={lang} dir={dir}>{t(reason)}</s-text>}
           </s-stack>;

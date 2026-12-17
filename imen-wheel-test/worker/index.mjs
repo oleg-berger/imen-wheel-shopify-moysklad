@@ -121,7 +121,10 @@ export default {
       const svg = path === '/wheel.svg'
         ? wheelSvg(Number.isInteger(target) && target>=0 && target<16 ? target : 0,listPrizes(),p.get('motion'),Number(p.get('from')),p.get('lang'))
         : spinControlSvg(p.get('state'),p.get('lang'),listPrizes());
-      return new Response(svg,{headers:{'Content-Type':'image/svg+xml','Cache-Control':'public,max-age=300'}});
+      return new Response(svg,{headers:{
+        'Content-Type':'image/svg+xml','Cache-Control':'public,max-age=300',
+        'Access-Control-Allow-Origin':'*',
+      }});
     }
     const topic = topicPaths.get(path);
     const match = /^\/api\/wheel-(state|spin)$/.exec(path);

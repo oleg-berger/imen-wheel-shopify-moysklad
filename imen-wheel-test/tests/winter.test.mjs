@@ -11,6 +11,17 @@ function drawAt(t,...numbers) {
   t.mock.method(crypto,'getRandomValues',a=>a.fill(Math.floor(numbers[Math.min(i++,numbers.length-1)] * 2**32)));
 }
 
+test('T17 Shopify can load the public wheel and controls as anonymous cross-origin SVG images',async ()=>{
+  for (const path of ['/wheel.svg?v=winter-26&lang=en&sector=0', '/wheel-control.svg?v=winter-26&lang=en&state=first']) {
+    const response = await worker.fetch(new Request('https://test'+path,{headers:{Origin:'https://shopify.com'}}),{});
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('Content-Type'),'image/svg+xml');
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'),'*');
+    assert.equal(response.headers.has('Access-Control-Allow-Credentials'),false);
+    assert.match(await response.text(),/^\s*<svg\b/);
+  }
+});
+
 test('T01/T02 threshold, discounts, shipping and currency freeze, explicit USD simulation only',async t=>{
   const f = fixture(t);
   for (const [euros,expected] of [[59.99,0],[60,1],[119.99,1],[120,2],[180,3],[600,10]]) {

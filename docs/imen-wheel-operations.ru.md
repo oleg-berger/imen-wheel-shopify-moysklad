@@ -1,6 +1,8 @@
-# IMÉN Wheel · Настройка и приёмка winter-v4
+# IMÉN Wheel · Настройка и приёмка winter-v5
 
-[Правила акции](imen-wheel-spec.ru.md) · [Результаты проверки](imen-wheel-acceptance.ru.md) · [Версия в Shopify](https://dev.shopify.com/dashboard/222963008/apps/447215534081/versions/1300290404353)
+[Правила акции](imen-wheel-spec.ru.md) · [Результаты проверки](imen-wheel-acceptance.ru.md) · [Версия в Shopify](https://dev.shopify.com/dashboard/222963008/apps/447215534081/versions/1300709605377)
+
+Если картинка колеса не загрузилась, нажмите **Reload wheel image**. Эта кнопка обновляет только изображение. Для ручного розыгрыша нажмите **Spin to win** над колесом. В локальной проверке с `service.imen` используйте тестовую оплату в EUR и товары с известными SKU. При нуле оставшихся попыток откройте **View your prizes** для просмотра истории.
 
 ## Что подключено
 
