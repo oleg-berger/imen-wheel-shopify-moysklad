@@ -12,7 +12,14 @@ const json = (data,status=200) => Response.json(data,{status,headers:cors});
 const validOrderId = id => typeof id === 'string' && /^gid:\/\/shopify\/Order\/\d+$/.test(id);
 const validId = id => typeof id === 'string' && /^[A-Za-z0-9-]{8,128}$/.test(id);
 const deliveryKey = (orderId,id) => 'delivery:v3:' + orderId + '/' + id;
-const orderQuery = 'query DemoOrder($id: ID!) { shop { ianaTimezone plan { partnerDevelopment } } order(id:$id) { id test checkoutToken customer { id } processedAt cancelledAt displayFinancialStatus subtotalPriceSet { presentmentMoney { amount currencyCode } } } }';
+const orderQuery = `query DemoOrder($id: ID!) {
+  shop { ianaTimezone plan { partnerDevelopment } }
+  order(id:$id) {
+    id test checkoutToken customer { id } processedAt cancelledAt displayFinancialStatus
+    shippingAddress { countryCodeV2 }
+    subtotalPriceSet { presentmentMoney { amount currencyCode } }
+  }
+}`;
 function present(snapshot, kv, orderId, domain) {
   return {...snapshot, mode:'shopify-test', prizes:wheelOrder.map(id => snapshot.prizes[id]), history:snapshot.history.map(award =>
     {
@@ -59,14 +66,18 @@ export class WheelCampaign extends DurableObject {
     const dates=campaignDates(shop.ianaTimezone);
     const id=order.id;
     const existing=state(this.kv,id);
-    if (existing.deadline!==null) return existing;
+    const shippingCountry=order.shippingAddress?.countryCodeV2?.trim();
+    if (!shippingCountry) return {pending:true};
+    if (existing.deadline!==null) {
+      return this.ctx.storage.transactionSync(()=>reserve(this.kv,id,0,{shippingCountry}));
+    }
     const money=order.subtotalPriceSet?.presentmentMoney;
     const cents=Math.round(Number(money?.amount)*100);
     if (!order.test || !shop.plan.partnerDevelopment || order.cancelledAt || order.displayFinancialStatus!=='PAID' ||
         money?.currencyCode!=='EUR' || !Number.isSafeInteger(cents) || cents<5000 || !Number.isFinite(paidAt) ||
         paidAt<dates.testStart || paidAt>=dates.close) return existing;
     return this.ctx.storage.transactionSync(()=>{
-      const snapshot=reserve(this.kv,id,Math.floor(cents/5000),{fixture:cents===12000,deadline:dates.deadline});
+      const snapshot=reserve(this.kv,id,Math.floor(cents/5000),{fixture:cents===12000,deadline:dates.deadline,shippingCountry});
       if (snapshot.allocated) queueMail(this.sql,id,null,paidAt+3600000);
       return snapshot;
     });
@@ -95,6 +106,7 @@ export class WheelCampaign extends DurableObject {
     if (['PENDING','AUTHORIZED'].includes(order.displayFinancialStatus)) return {pending:true};
     if (order.displayFinancialStatus!=='PAID') return {attempts:0};
     let snapshot=this.enroll(order,shop,Date.parse(order.processedAt));
+    if (snapshot.pending) return snapshot;
     if (action==='state') return present(snapshot,this.kv,orderId,this.env.SHOP_DOMAIN);
     if (action==='spin') {
       snapshot=this.ctx.storage.transactionSync(()=>spin(this.kv,orderId,requestId));

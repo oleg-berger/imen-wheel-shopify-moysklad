@@ -15,6 +15,7 @@
   "allPrizes": "Alle 16 Gewinne auf dem Rad",
   "wonByYou": "Schon gewonnen",
   "outOfStock": "Vergriffen",
+  "shippingRestricted": "Keine Lieferung in Ihr Land",
   "previewPrize": "Testgewinn: {{prize}}",
   "preview": "Vorschau im Editor · Hier werden keine echten Preise vergeben.",
   "waiting": "Wir warten auf die Bestellbestätigung…",

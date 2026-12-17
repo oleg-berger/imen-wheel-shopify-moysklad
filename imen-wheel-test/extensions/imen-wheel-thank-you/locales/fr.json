@@ -15,6 +15,7 @@
   "allPrizes": "Les 16 lots de la roue",
   "wonByYou": "Déjà gagné",
   "outOfStock": "Épuisé",
+  "shippingRestricted": "Livraison indisponible dans votre pays",
   "previewPrize": "Lot de démonstration : {{prize}}",
   "preview": "Aperçu de l’éditeur · Les tours d’essai ne donnent droit à aucun lot.",
   "waiting": "En attente de confirmation de la commande…",

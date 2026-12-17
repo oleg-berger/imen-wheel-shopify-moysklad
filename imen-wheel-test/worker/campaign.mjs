@@ -26,6 +26,10 @@ const catalog = [
 ];
 const limits = catalog.map(p => p.limit);
 const totalUnits = limits.reduce((sum, limit) => sum + limit, 0);
+// Worksheet prize numbers 3–8 and 10, including all variants of each set.
+const excludedIds = new Set(['gift-3','gift-4','gift-5','gift-6','gift-7','gift-8','gift-10']);
+const excluded = catalog.map(p => excludedIds.has(p.id));
+const excludedUnits = limits.reduce((sum, n, i) => excluded[i] ? sum + n : sum, 0);
 const giftValidity = 30 * 24 * 60 * 60 * 1000;
 const inventoryKey = 'wheel:v3:inventory';
 const orderKey = orderId => 'wheel:v3:order:' + orderId;
@@ -34,13 +38,13 @@ function inventory(storage) {
   return storage.get(inventoryKey) ?? { stock: [...limits], holds: [], fixtureAssigned: false };
 }
 
-function weightedPrizes(stock) {
+function weightedPrizes(stock, restricted = false) {
   // In these integer units 152 is one percentage point and 15200 is 100%.
-  const weights = limits.map((limit, i) => stock[i] > 0 ? limit * 100 : 0);
+  const weights = limits.map((limit, i) => stock[i] > 0 && !(restricted && excluded[i]) ? limit * 100 : 0);
   const availableCards = catalog.filter(p => p.kind === 'card' && stock[p.sector] > 0);
   if (availableCards.length) {
     for (const p of catalog) {
-      if (stock[p.sector] > 0) continue;
+      if (stock[p.sector] > 0 || (restricted && excluded[p.sector])) continue;
       const freed = p.limit * 100;
       const parts = Math.max(1, Math.floor(freed / totalUnits));
       for (let i = 0; i < parts; i++) {
@@ -50,9 +54,13 @@ function weightedPrizes(stock) {
     }
   }
   const total = weights.reduce((sum, weight) => sum + weight, 0);
+  // Keep the shipping share separate from the usual sold-out transfer to cards.
+  const freed = restricted ? 100 * excludedUnits / totalUnits : 0;
+  const recipients = weights.filter(weight => weight > 0).length;
   return catalog.map(p => ({
     ...p, skus: [...p.skus], variants: [...p.variants],
-    remaining: stock[p.sector], chance: total ? 100 * weights[p.sector] / total : 0,
+    remaining: stock[p.sector], shippingRestricted: restricted && excluded[p.sector],
+    chance: weights[p.sector] ? (100 - freed) * weights[p.sector] / total + freed / recipients : 0,
   }));
 }
 
@@ -64,6 +72,12 @@ function unexpired(deadline, now) {
   return deadline === null || now < deadline;
 }
 
+function freeEligibleUnits(pool, now) {
+  const stock = pool.stock.reduce((sum, n, i) => excluded[i] ? sum : sum + n, 0);
+  return pool.holds.reduce((left, hold) =>
+    hold.restricted && unexpired(hold.deadline, now) ? left - hold.remaining : left, stock);
+}
+
 function snapshot(order, pool, now) {
   const remaining = order && unexpired(order.deadline, now) ? order.remaining : 0;
   const history = (order?.history ?? []).map(award => {
@@ -72,9 +86,12 @@ function snapshot(order, pool, now) {
     }
     return award;
   });
+  // Other countries can draw any item until the last eligible units are promised to SI/IL.
+  const stock = !order?.restricted && freeEligibleUnits(pool, now) === 0
+    ? pool.stock.map((n, i) => excluded[i] ? n : 0) : pool.stock;
   return {
     allocated: order?.allocated ?? 0, remaining, history,
-    deadline: order?.deadline ?? null, prizes: weightedPrizes(pool.stock),
+    deadline: order?.deadline ?? null, prizes: weightedPrizes(stock, order?.restricted),
   };
 }
 
@@ -83,19 +100,27 @@ export function state(storage, orderId, now = Date.now()) {
 }
 
 // The caller wraps mutations in a Durable Object SQLite transactionSync.
-export function reserve(storage, orderId, attempts, {fixture = false, now = Date.now(), deadline = null} = {}) {
+export function reserve(storage, orderId, attempts, {fixture = false, now = Date.now(), deadline = null, shippingCountry} = {}) {
   if (!Number.isSafeInteger(attempts) || attempts < 0) throw Error('Invalid attempts');
   if (!Number.isSafeInteger(now) || (deadline !== null && !Number.isSafeInteger(deadline))) throw Error('Invalid time');
   const pool = inventory(storage);
   const previous = storage.get(orderKey(orderId));
-  if (previous) return snapshot(previous, pool, now);
-  pool.holds = pool.holds.filter(hold => unexpired(hold.deadline, now));
+  const restricted = shippingCountry == null
+    ? !!previous?.restricted : ['SI','IL'].includes(shippingCountry.trim().toUpperCase());
+  if (previous && (restricted === !!previous.restricted || !unexpired(previous.deadline, now))) {
+    return snapshot(previous, pool, now);
+  }
+  // Replace a changed destination's hold, preserving its deadline and already spent attempts.
+  pool.holds = pool.holds.filter(hold => hold.orderId !== orderId && unexpired(hold.deadline, now));
   const stockLeft = pool.stock.reduce((sum, n) => sum + n, 0);
   const reserved = pool.holds.reduce((sum, hold) => sum + hold.remaining, 0);
-  const allocated = unexpired(deadline, now) ? Math.min(attempts, stockLeft - reserved) : 0;
-  const demo = fixture === true && allocated >= 2 && !pool.fixtureAssigned;
-  const order = {allocated, remaining: allocated, deadline, fixture: demo, history: []};
-  if (allocated) pool.holds.push({orderId, remaining: allocated, deadline});
+  const capacity = restricted ? Math.min(stockLeft - reserved, freeEligibleUnits(pool, now)) : stockLeft - reserved;
+  const expires = previous ? previous.deadline : deadline;
+  const remaining = unexpired(expires, now) ? Math.min(previous?.remaining ?? attempts, capacity) : 0;
+  const demo = !previous && !restricted && fixture === true && remaining >= 2 && !pool.fixtureAssigned;
+  const history = previous?.history ?? [];
+  const order = {allocated: history.length + remaining, remaining, deadline: expires, fixture: demo, restricted, history};
+  if (remaining) pool.holds.push({orderId, remaining, deadline: expires, restricted});
   if (demo) pool.fixtureAssigned = true;
   storage.put(inventoryKey, pool);
   storage.put(orderKey(orderId), order);
@@ -105,7 +130,7 @@ export function reserve(storage, orderId, attempts, {fixture = false, now = Date
 function selectPrize(prizes, order) {
   if (order.fixture && order.history.length < 2) {
     const preset = prizes[order.history.length === 0 ? 2 : 11];
-    if (preset.remaining > 0) return preset;
+    if (preset.chance > 0) return preset;
   }
   let point = crypto.getRandomValues(new Uint32Array(1))[0] / 2**32 * 100;
   for (const p of prizes) {

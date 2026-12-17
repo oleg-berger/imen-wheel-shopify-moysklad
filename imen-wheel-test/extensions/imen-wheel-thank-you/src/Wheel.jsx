@@ -105,7 +105,7 @@ function Invite({ remaining, children }) {
   </s-box>;
 }
 
-/** @param {{history: {sector: number}[], prizes?: {sector: number, remaining: number}[]}} props */
+/** @param {{history: {sector: number}[], prizes?: {sector: number, remaining: number, shippingRestricted?: boolean}[]}} props */
 function PrizeList({ history, prizes = undefined }) {
   return <s-details>
     <s-summary>{t('allPrizes')}</s-summary>
@@ -113,12 +113,13 @@ function PrizeList({ history, prizes = undefined }) {
       <s-grid gridTemplateColumns="@container (inline-size > 440px) 1fr 1fr, 1fr" gap="small">
         {wheelOrder.map(sector => {
           const won = history.some(entry => entry.sector === sector);
-          const unavailable = prizes?.some(prize => prize.sector === sector && prize.remaining === 0);
+          const prize = prizes?.find(item => item.sector === sector);
           return <s-stack key={sector} gap="none">
             <s-image src={controlImage('tile-' + sector)}
               aspectRatio="266/65" alt={prizeName(sector)} />
             {won && <s-text>✓ {t('wonByYou')}</s-text>}
-            {unavailable && <s-text>{t('outOfStock')}</s-text>}
+            {prize?.shippingRestricted ? <s-text>{t('shippingRestricted')}</s-text>
+              : prize?.remaining === 0 && <s-text>{t('outOfStock')}</s-text>}
           </s-stack>;
         })}
       </s-grid>

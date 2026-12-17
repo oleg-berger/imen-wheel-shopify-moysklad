@@ -22,6 +22,84 @@ test('the campaign displays every worksheet sector in order with its finite limi
   assert.ok(Math.abs(prizes[2].chance - 3.289473684210526) < 1e-12);
 });
 
+const blocked = ['gift-3','gift-4','gift-5','gift-6','gift-7','gift-8','gift-10'];
+test('SI and IL split the seven worksheet weights equally across four gifts and five cards', () => {
+  const db = database();
+  for (const shippingCountry of ['SI','IL','SK','DE']) {
+    const {prizes} = reserve(db, shippingCountry, 2, {now,deadline,shippingCountry});
+    const restricted = ['SI','IL'].includes(shippingCountry);
+    assert.equal(prizes.length, 16);
+    for (const p of prizes) {
+      const excluded = restricted && blocked.includes(p.id);
+      const expected = excluded ? 0 : (p.limit + (restricted ? 77/9 : 0)) * 100/152;
+      assert.equal(p.shippingRestricted, excluded);
+      assert.ok(Math.abs(p.chance - expected) < 1e-12, p.label);
+      assert.equal(p.remaining, p.limit);
+    }
+    assert.ok(Math.abs(prizes.reduce((sum,p) => sum+p.chance,0)-100) < 1e-10);
+    assert.deepEqual(state(db, shippingCountry, now).prizes, prizes);
+  }
+});
+
+test('restricted orders skip both presets and redistribute across in-stock sectors only', t => {
+  t.mock.method(crypto, 'getRandomValues', arr => arr.fill(0));
+  const db = database();
+  reserve(db, 'SI', 2, {now,deadline,shippingCountry:'SI',fixture:true});
+  spin(db, 'SI', 'a', now);
+  const result = spin(db, 'SI', 'b', now);
+  assert.deepEqual(result.history.map(a => a.prizeId), ['gift-1','gift-1']);
+  assert.equal(result.prizes[0].chance, 0);
+  assert.ok(Math.abs(result.prizes[1].chance - (1 + 77/8)*100/152) < 1e-12);
+  reserve(db, 'DE', 2, {now,deadline,shippingCountry:'DE',fixture:true});
+  assert.equal(spin(db, 'DE', 'a', now).history[0].prizeId, 'gift-3');
+});
+
+test('mixed reservations protect all 75 eligible units without overbooking or leaking stock', t => {
+  t.mock.method(crypto, 'getRandomValues', arr => arr.fill(0xffffffff));
+  const db = database();
+  assert.equal(reserve(db,'IL',40,{now,deadline,shippingCountry:'IL'}).remaining,40);
+  assert.equal(reserve(db,'SI',80,{now,deadline,shippingCountry:'SI'}).remaining,35);
+  assert.equal(reserve(db,'DE',100,{now,deadline,shippingCountry:'DE'}).remaining,77);
+  const before = state(db,'SI',now).prizes.map(p=>p.chance);
+  for (const [id,count] of [['DE',77],['SI',35],['IL',40]]) {
+    for (let i=0; i<count; i++) {
+      const result = spin(db,id,'r'+i,now);
+      assert.equal(blocked.includes(result.history[i].prizeId), id==='DE');
+      if (result.remaining) assert.ok(Math.abs(result.prizes.reduce((s,p)=>s+p.chance,0)-100)<1e-10);
+    }
+    assert.equal(spin(db,id,'extra',now).exhausted,true);
+    if (id==='DE') assert.deepEqual(state(db,'SI',now).prizes.map(p=>p.chance),before);
+  }
+  assert.ok(state(db,'IL',now).prizes.every(p=>!p.remaining && !p.chance));
+});
+
+test('with only excluded items left, SI and IL get no spins while other countries can still draw', () => {
+  const db = database();
+  reserve(db,'first',75,{now,deadline,shippingCountry:'SI'});
+  for (let i=0; i<75; i++) spin(db,'first','r'+i,now);
+  for (const shippingCountry of ['SI','IL']) {
+    const result = reserve(db,shippingCountry,1,{now,deadline,shippingCountry});
+    assert.equal(result.remaining,0);
+    assert.ok(result.prizes.every(p=>p.chance===0));
+    assert.equal(spin(db,shippingCountry,'request',now).exhausted,true);
+  }
+  assert.equal(reserve(db,'DE',152,{now,deadline,shippingCountry:'DE'}).remaining,77);
+  assert.ok(blocked.includes(spin(db,'DE','request',now).history[0].prizeId));
+});
+
+test('address changes refresh existing reservations, preserve history and release expired holds', t => {
+  t.mock.method(crypto, 'getRandomValues', arr => arr.fill(0));
+  const db = database();
+  reserve(db,'first',74,{now,deadline:now+10,shippingCountry:'SI'});
+  reserve(db,'other',3,{now,deadline,shippingCountry:'DE'});
+  const first = spin(db,'other','a',now).history[0];
+  const updated = reserve(db,'other',3,{now,deadline,shippingCountry:'IL'});
+  assert.equal(updated.remaining,0);
+  assert.deepEqual(spin(db,'other','a',now).history,[first]);
+  assert.equal(spin(db,'other','b',now).exhausted,true);
+  assert.equal(reserve(db,'new',100,{now:now+10,deadline,shippingCountry:'SI'}).remaining,74);
+});
+
 test('paid entitlements share capacity before any spins and a retry never grows a reservation', () => {
   const db = database();
   assert.equal(reserve(db, 'A', 150, {now,deadline}).remaining, 150);

@@ -15,6 +15,7 @@
   "allPrizes": "Los 16 premios de la ruleta",
   "wonByYou": "Ya lo has ganado",
   "outOfStock": "Agotado",
+  "shippingRestricted": "No disponible para envío a tu país",
   "previewPrize": "Premio de prueba: {{prize}}",
   "preview": "Vista previa del editor · Los giros de prueba no otorgan premios.",
   "waiting": "Esperando la confirmación del pedido…",

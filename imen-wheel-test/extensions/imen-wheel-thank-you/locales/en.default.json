@@ -15,6 +15,7 @@
   "allPrizes": "All 16 prizes on the wheel",
   "wonByYou": "Won by you",
   "outOfStock": "Out of stock",
+  "shippingRestricted": "Unavailable for delivery to your country",
   "previewPrize": "Preview prize: {{prize}}",
   "preview": "Editor preview · Spins here do not claim a prize.",
   "waiting": "Waiting for order confirmation…",
