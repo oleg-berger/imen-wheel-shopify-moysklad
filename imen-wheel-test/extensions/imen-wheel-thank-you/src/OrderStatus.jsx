@@ -11,7 +11,6 @@ function OrderStatus() {
   const [openingLogin, setOpeningLogin] = useState(false);
   if (!isCampaignShop()) return null;
   if (shopify.extension.editor) return <Preview />;
-  if (shopify.cost.subtotalAmount.value?.currencyCode !== 'EUR') return null;
   const orderId = shopify.order.value?.id;
   const checkoutToken = shopify.checkoutToken.value;
   if (!checkoutToken && shopify.authenticationState.value !== 'fully_authenticated') {

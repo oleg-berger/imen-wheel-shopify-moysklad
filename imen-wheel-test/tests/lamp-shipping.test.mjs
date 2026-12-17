@@ -23,7 +23,7 @@ test('Pedicure lamp destinations split only its probability equally across the o
   for (const shippingCountry of [...countries, ' gb ', 'DE', 'US', 'AT', 'SK']) {
     const db = database();
     const restricted = countries.includes(shippingCountry.trim().toUpperCase());
-    const {prizes} = reserve(db, 'order', 2, {now, shippingCountry, fixture:restricted});
+    const {prizes} = reserve(db, 'order', 2, {now, shippingCountry});
     assert.equal(prizes.length, 16);
     for (const p of prizes) {
       const blocked = restricted && p.skus.includes(lamp);
@@ -68,7 +68,7 @@ test('A saturated SI/IL reservation leaves the other seven sectors available for
   assert.deepEqual(result.prizes.filter(p=>p.chance>0).map(p=>p.id),
     ['gift-3','gift-4','gift-5','gift-6','gift-7','gift-8','gift-10']);
   const after = state(db,'KZ',now+10);
-  assert.equal(after.prizes.filter(p=>p.chance>0).length, 15);
+  assert.deepEqual(after.prizes, result.prizes);
   assert.equal(after.prizes.find(p=>p.skus.includes(lamp)).chance, 0);
 });
 
@@ -87,14 +87,15 @@ test('After a sellout the lamp share is divided only among in-stock sectors', t 
   assert.ok(Math.abs(available.reduce((s,p)=>s+p.chance,0)-100)<1e-10);
 });
 
-test('Legacy SI reservations protect the lamp until the destination changes to MT', () => {
+test('New campaign isolates legacy reservations and protects SI stock until the address changes', () => {
   const db = database();
   db.put('wheel:v3:inventory', {
     stock:listPrizes().map(p=>p.limit), holds:[{orderId:'old',remaining:75,deadline:null,restricted:true}],
     fixtureAssigned:false,
   });
   db.put('wheel:v3:order:old', {allocated:75,remaining:75,deadline:null,restricted:true,history:[]});
-  assert.equal(state(db,'old',now).prizes.filter(p=>p.shippingRestricted).length,7);
+  assert.equal(state(db,'old',now).remaining,0);
+  assert.equal(reserve(db,'old',75,{now,shippingCountry:'SI'}).prizes.filter(p=>p.shippingRestricted).length,7);
   const other = reserve(db,'DE',1,{now,shippingCountry:'DE'});
   assert.equal(other.prizes.find(p=>p.skus.includes(lamp)).chance,0);
   const changed = reserve(db,'old',0,{now,shippingCountry:'MT'});

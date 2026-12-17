@@ -1,0 +1,42 @@
+{% assign current_epoch = 'now' | date: '%s' | plus: 0 %}
+{% for purchase in customer.orders %}
+  {% assign counter = purchase.metafields.imen_wheel.remaining.value | plus: 0 %}
+  {% assign expires = purchase.metafields.imen_wheel.deadline.value | plus: 0 %}
+  {% if counter > 0 and expires > current_epoch and purchase.cancelled == false and purchase.order_status_url != blank %}
+    {% assign locale = purchase.metafields.imen_wheel.locale.value %}
+    {% assign direction = 'ltr' %}
+    {% case locale %}
+      {% when 'ru' %}
+        {% assign heading = 'Вас ждёт колесо IMÉN' %}
+        {% assign label = 'Осталось попыток' %}
+        {% assign button = 'Сыграть' %}
+      {% when 'de' %}
+        {% assign heading = 'Dein IMÉN Glücksrad wartet' %}
+        {% assign label = 'Verbleibende Drehungen' %}
+        {% assign button = 'Jetzt drehen' %}
+      {% when 'fr' %}
+        {% assign heading = 'La roue IMÉN vous attend' %}
+        {% assign label = 'Tours restants' %}
+        {% assign button = 'Jouer' %}
+      {% when 'es' %}
+        {% assign heading = 'Tu ruleta IMÉN te espera' %}
+        {% assign label = 'Giros disponibles' %}
+        {% assign button = 'Jugar' %}
+      {% when 'he' %}
+        {% assign heading = 'גלגל המזל של IMÉN מחכה לך' %}
+        {% assign label = 'סיבובים שנותרו' %}
+        {% assign button = 'לסובב את הגלגל' %}
+        {% assign direction = 'rtl' %}
+      {% else %}
+        {% assign locale = 'en' %}
+        {% assign heading = 'Your IMÉN wheel is ready' %}
+        {% assign label = 'Spins left' %}
+        {% assign button = 'Spin now' %}
+    {% endcase %}
+    <div dir="{{ direction }}" lang="{{ locale }}" style="padding:24px;font-family:Arial,sans-serif;color:#172b24">
+      <h2>{{ heading }}</h2>
+      <p>{{ purchase.name | escape }} · {{ label }} — <b>{{ counter }}</b></p>
+      <a href="{{ purchase.order_status_url | escape }}" style="display:inline-block;border-radius:8px;padding:14px 28px;background:#116746;color:white">{{ button }}</a>
+    </div>
+  {% endif %}
+{% endfor %}

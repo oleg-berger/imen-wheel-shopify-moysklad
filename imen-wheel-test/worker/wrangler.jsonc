@@ -5,9 +5,19 @@
   "workers_dev": true,
   "triggers": { "crons": ["* * * * *"] },
   "send_email": [{ "name": "EMAIL" }],
+  "queues": {
+    "producers": [{ "binding": "TASKS", "queue": "imen-wheel-winter-dev" }],
+    "consumers": [{ "queue": "imen-wheel-winter-dev", "max_batch_size": 1, "max_batch_timeout": 1, "max_retries": 4, "max_concurrency": 5 }]
+  },
   "observability": { "enabled": true },
   "preview_urls": false,
   "vars": {
+    "ENVIRONMENT": "dev",
+    "RELEASE_AT": "2026-12-17T10:42:01Z",
+    "DEV_START": "2026-12-17T00:00:00Z",
+    "DEV_CLOSE": "2027-01-31T00:00:00Z",
+    "DEV_SIMULATE_EUR": "true",
+    "FLOW_ENABLED": "false",
     "SHOP_DOMAIN": "direct-beauty-ol3u8zii.myshopify.com",
     "SHOPIFY_API_KEY": "00000000000000000000000000000000"
   },

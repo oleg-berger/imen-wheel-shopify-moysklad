@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { listPrizes, reserve, spin, state, updateAward } from '../worker/campaign.mjs';
+import { listPrizes, poolState, reserve, spin, state, updateAward } from '../worker/campaign.mjs';
 
 const now = Date.UTC(2026, 11, 18);
 const day = 86_400_000;
@@ -41,17 +41,17 @@ test('SI and IL split the seven worksheet weights equally across four gifts and 
   }
 });
 
-test('restricted orders skip both presets and redistribute across in-stock sectors only', t => {
+test('restricted orders redistribute across in-stock sectors only', t => {
   t.mock.method(crypto, 'getRandomValues', arr => arr.fill(0));
   const db = database();
-  reserve(db, 'SI', 2, {now,deadline,shippingCountry:'SI',fixture:true});
+  reserve(db, 'SI', 2, {now,deadline,shippingCountry:'SI'});
   spin(db, 'SI', 'a', now);
   const result = spin(db, 'SI', 'b', now);
   assert.deepEqual(result.history.map(a => a.prizeId), ['gift-1','gift-1']);
   assert.equal(result.prizes[0].chance, 0);
   assert.ok(Math.abs(result.prizes[1].chance - (1 + 77/8)*100/152) < 1e-12);
-  reserve(db, 'DE', 2, {now,deadline,shippingCountry:'DE',fixture:true});
-  assert.equal(spin(db, 'DE', 'a', now).history[0].prizeId, 'gift-3');
+  reserve(db, 'DE', 2, {now,deadline,shippingCountry:'DE'});
+  assert.equal(spin(db, 'DE', 'a', now).history[0].prizeId, 'gift-2');
 });
 
 test('mixed reservations protect all 75 eligible units without overbooking or leaking stock', t => {
@@ -87,61 +87,70 @@ test('with only excluded items left, SI and IL get no spins while other countrie
   assert.ok(blocked.includes(spin(db,'DE','request',now).history[0].prizeId));
 });
 
-test('address changes refresh existing reservations, preserve history and release expired holds', t => {
+test('an address conflict freezes the original hold, even past the deadline, until resolved', t => {
   t.mock.method(crypto, 'getRandomValues', arr => arr.fill(0));
   const db = database();
   reserve(db,'first',74,{now,deadline:now+10,shippingCountry:'SI'});
   reserve(db,'other',3,{now,deadline,shippingCountry:'DE'});
   const first = spin(db,'other','a',now).history[0];
   const updated = reserve(db,'other',3,{now,deadline,shippingCountry:'IL'});
-  assert.equal(updated.remaining,0);
+  assert.equal(updated.remaining,2);
+  assert.equal(updated.conflict,true);
   assert.deepEqual(spin(db,'other','a',now).history,[first]);
-  assert.equal(spin(db,'other','b',now).exhausted,true);
-  assert.equal(reserve(db,'new',100,{now:now+10,deadline,shippingCountry:'SI'}).remaining,74);
+  assert.deepEqual(spin(db,'other','b',now).history,[first]);
+  assert.equal(reserve(db,'new',100,{now:now+10,deadline,shippingCountry:'SI'}).remaining,0);
+  assert.equal(poolState(db).reserved,76);
+  const restored = reserve(db,'other',0,{now:now+10,shippingCountry:'DE'});
+  assert.equal(restored.conflict,false);
+  assert.equal(restored.remaining,2);
+  assert.equal(restored.deadline,deadline);
+  assert.equal(spin(db,'other','b',now+11).history[1].prizeId,'gift-3');
 });
 
 test('paid entitlements share capacity before any spins and a retry never grows a reservation', () => {
   const db = database();
-  assert.equal(reserve(db, 'A', 150, {now,deadline}).remaining, 150);
-  assert.equal(reserve(db, 'A', 151, {now,deadline}).remaining, 150);
-  assert.equal(reserve(db, 'B', 5, {now,deadline}).remaining, 2);
-  assert.equal(reserve(db, 'C', 1, {now,deadline}).remaining, 0);
+  const options = {now,deadline,shippingCountry:'DE'};
+  assert.equal(reserve(db, 'A', 150, options).remaining, 150);
+  assert.equal(reserve(db, 'A', 151, options).remaining, 150);
+  assert.equal(reserve(db, 'B', 5, options).remaining, 2);
+  assert.equal(reserve(db, 'C', 1, options).remaining, 0);
   spin(db, 'B', 'request-one', now);
   assert.equal(spin(db, 'B', 'request-one', now + 1).remaining, 1);
   assert.equal(state(db, 'B', now).history.length, 1);
-  assert.equal(reserve(db, 'D', 3, {now,deadline}).remaining, 0);
+  assert.equal(reserve(db, 'D', 3, options).remaining, 0);
 });
 
-test('expired entitlements release capacity, keep history, and do not release prizes already won', () => {
+test('manual deadline leaves all remaining units reserved for automatic spins', () => {
   const db = database();
-  reserve(db, 'A', 152, {now,deadline:now+10});
+  reserve(db, 'A', 152, {now,deadline:now+10,shippingCountry:'DE'});
   const won = spin(db, 'A', 'first', now).history[0];
-  assert.equal(spin(db, 'A', 'second', now+10).exhausted, true);
-  const replay = spin(db, 'A', 'first', now+10);
-  assert.equal(replay.remaining, 0);
+  const replay = spin(db, 'A', 'first', now+10, 'auto');
+  assert.equal(replay.remaining, 151);
   assert.deepEqual(replay.history, [won]);
-  assert.equal(reserve(db, 'B', 152, {now:now+10,deadline}).remaining, 151);
-  assert.equal(reserve(db, 'A', 152, {now:now+10,deadline}).remaining, 0);
+  assert.equal(won.mode,'manual');
+  assert.equal(reserve(db, 'B', 152, {now:now+10,deadline,shippingCountry:'DE'}).remaining, 0);
+  const automatic = spin(db, 'A', 'second', now+10, 'auto');
+  assert.equal(automatic.history[1].mode,'auto');
+  assert.equal(automatic.remaining, 150);
+  assert.equal(poolState(db).reserved, 150);
 });
 
-test('only the first marked two-spin order gets the Cat Eye and €25 demonstration', t => {
+test('removed demo presets cannot override randomness, cards expire after 90 days from the draw', t => {
   t.mock.method(crypto,'getRandomValues', array => array.fill(0));
   const db = database();
-  reserve(db, 'random', 2, {now,deadline});
-  reserve(db, 'demo', 2, {fixture:true,now,deadline});
-  reserve(db, 'also120', 2, {fixture:true,now,deadline});
-  assert.equal(spin(db, 'random', 'r', now).history[0].sector, 0);
-  assert.equal(spin(db, 'also120', 'r', now).history[0].sector, 0);
+  reserve(db, 'demo', 2, {fixture:true,now,deadline,shippingCountry:'DE'});
   const gift = spin(db, 'demo', 'a', now).history[0];
-  assert.equal(gift.sku, '6961136671622');
+  assert.equal(gift.sku, '6961136667380');
   assert.equal(gift.status, 'won');
-  assert.equal(gift.expiresAt, now + 30 * day);
+  assert.equal(gift.expiresAt, null);
   assert.deepEqual(spin(db, 'demo', 'a', now+1).history, [gift]);
-  const card = spin(db, 'demo', 'b', now).history[1];
+  crypto.getRandomValues.mock.mockImplementation(array => array.fill(0xffffffff));
+  const card = spin(db, 'demo', 'b', now+1234).history[1];
   assert.equal(card.kind, 'card');
-  assert.equal(card.amount, 25);
-  assert.equal(card.sector, 11);
-  assert.equal(state(db, 'demo', gift.expiresAt).history[0].status, 'expired');
+  assert.equal(card.amount, 200);
+  assert.equal(card.sector, 15);
+  assert.equal(card.expiresAt, now + 1234 + 90 * day);
+  assert.deepEqual(state(db, 'demo', card.expiresAt).history[0], gift);
   assert.equal(updateAward(db, 'demo', card.id, {status:'issued', code:'test-card'}).status, 'issued');
   assert.equal(state(db, 'demo', now).history[1].code, 'test-card');
 });
@@ -149,7 +158,7 @@ test('only the first marked two-spin order gets the Cat Eye and €25 demonstrat
 test('exhausting Cat Eye keeps its sector and transfers whole points and remainder to the three smallest cards', t => {
   t.mock.method(crypto,'getRandomValues', array => array.fill(Math.floor(0.03 * 2**32)));
   const db = database();
-  const before = reserve(db, 'A', 5, {now,deadline}).prizes;
+  const before = reserve(db, 'A', 5, {now,deadline,shippingCountry:'DE'}).prizes;
   for (let i=0; i<5; i++) spin(db, 'A', 'r'+i, now);
   const after = state(db, 'A', now);
   assert.deepEqual(after.history.map(a=>a.sku),
@@ -164,7 +173,7 @@ test('exhausting Cat Eye keeps its sector and transfers whole points and remaind
 test('all card sectors can sell out before gifts, all 152 awards respect SKU and unit limits', t => {
   t.mock.method(crypto,'getRandomValues', array => array.fill(0xffffffff));
   const db = database();
-  reserve(db, 'A', 999, {now,deadline});
+  reserve(db, 'A', 999, {now,deadline,shippingCountry:'DE'});
   for (let i=0; i<42; i++) spin(db, 'A', 'r'+i, now);
   const midway = state(db, 'A', now);
   assert.ok(midway.history.every(a=>a.kind==='card'));

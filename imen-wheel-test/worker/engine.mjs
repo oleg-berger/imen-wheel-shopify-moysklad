@@ -1,0 +1,219 @@
+import {reserve, reduce, spin, state, updateAward, releaseAward, poolState, configure} from './campaign.mjs';
+import {cost, paid, cancelled, countryOf, fault} from './shopify.mjs';
+import {wheelLanguage} from '../wheel-language.mjs';
+import {wheelOrder} from '../shared/wheel-layout.mjs';
+
+export const metaKey = id => 'payment:' + id;
+export const ref = (id,awardId) => id + '/' + awardId;
+export const completeAward = a => ['current','issued','redeemed','revoked','cancelled'].includes(a.status);
+const codeKey = code => 'redeem:' + code.toUpperCase();
+const mask = code => code ? '••••-' + code.slice(-4) : null;
+
+export function present(snapshot,meta,now) {
+  if (!snapshot.allocated && !snapshot.history.length) return {attempts:0};
+  return {
+    allocated:snapshot.allocated, remaining:snapshot.cancelled ? 0 : snapshot.remaining,
+    conflict:snapshot.conflict, automatic:now >= meta.dueAt, automaticAt:meta.dueAt, language:meta.language,
+    prizes:wheelOrder.map(i=>snapshot.prizes[i]),
+    history:snapshot.history.map(a=>({
+      id:a.id, sector:a.sector, prizeId:a.prizeId, kind:a.kind, label:a.label, sku:a.sku,
+      amount:a.amount, variantLabel:a.variantLabel, mode:a.mode, status:a.status,
+      ...(a.status === 'issued' && !snapshot.cancelled && a.expiresAt > now ? {code:a.code} : {}),
+      expiresAt:a.expiresAt,
+    })),
+  };
+}
+
+// All changes to stock, holds, awards and scheduled jobs run synchronously inside one storage transaction.
+export class Engine {
+  constructor(kv,jobs,env) {
+    this.kv = kv;
+    this.jobs = jobs;
+    this.env = env;
+  }
+  meta(id) { return this.kv.get(metaKey(id)); }
+  read(id) { return state(this.kv,id); }
+  award(id,awardId) { return this.read(id).history.find(a=>a.id === awardId); }
+  notify(key,type,id,data={}) {
+    this.jobs.add('telegram',id,{key,data:{type,...data}});
+  }
+  thresholds(before,after) {
+    for (const threshold of [38,15,5,0]) {
+      if (before > threshold && after <= threshold) this.notify('limit-'+threshold,'limit',null,{threshold,left:after});
+    }
+  }
+  redeem(order) {
+    for (const code of order.discountCodes || []) {
+      if (!/^IMEN-[A-F0-9]{32}$/i.test(code)) continue;
+      const source = this.kv.get(codeKey(code));
+      if (!source || source.id === order.id) continue;
+      const {id,awardId} = source;
+      const award = this.award(id,awardId);
+      if (award?.status === 'issued' || award?.status === 'adding') {
+        updateAward(this.kv,id,awardId,{status:'redeemed'});
+        if (this.read(id).cancelled) this.notify('used-'+ref(id,awardId),'review',id,{awardId,error:'CANCEL_REVIEW'});
+      }
+    }
+  }
+  sync(order,dates,paidAt,now=Date.now()) {
+    const id = order.id;
+    let meta = this.meta(id);
+    const first = !meta;
+    if (paidAt && paid(order)) this.redeem(order);
+    if (first) {
+      const start = Math.max(dates.start,this.kv.get('resetAt') || 0);
+      if (!(paidAt >= start && paidAt < dates.close) || !(Date.parse(order.createdAt) >= Math.max(Date.parse(this.env.RELEASE_AT),this.kv.get('resetAt') || 0)) ||
+          cancelled(order) || poolState(this.kv).closed) return null;
+      if (!paid(order)) throw fault('NOT_PAID');
+      const money = cost(order,this.env);
+      if (!money.entitled) return null;
+      meta = {...money,orderId:id,name:order.name,paidAt,remindAt:paidAt+dates.remindAfter,
+        dueAt:paidAt+dates.automaticAfter, language:wheelLanguage(order.customerLocale).lang};
+      this.kv.put('dates',dates);
+      this.jobs.sql.exec('INSERT INTO purchases(id,paidAt) VALUES (?,?)',id,paidAt);
+      this.kv.put(metaKey(id),meta);
+    }
+    const before = this.read(id);
+    if (before.cancelled) return before;
+    if (cancelled(order)) return this.cancel(id,before);
+    if (!paid(order)) throw fault('PAYMENT_UNCONFIRMED');
+
+    if (!first && order.displayFinancialStatus === 'PARTIALLY_REFUNDED') {
+      const revised = cost(order,this.env);
+      if (revised.cents < (meta.currentCents ?? meta.cents)) {
+        meta.currentCents = revised.cents;
+        meta.entitled = Math.min(meta.entitled,revised.entitled);
+        reduce(this.kv,id,meta.entitled);
+      }
+    }
+    const country = countryOf(order);
+    const pool = poolState(this.kv);
+    const next = reserve(this.kv,id,meta.entitled,{shippingCountry:country,now,deadline:meta.dueAt});
+    meta.country = country;
+    if (country && meta.initial == null) {
+      meta.initial = next.allocated;
+      if (next.allocated) {
+        this.jobs.add('reminder',id,{due:meta.remindAt});
+        this.jobs.add('auto',id,{due:meta.dueAt});
+      }
+      if (!pool.paused && !pool.closed && next.allocated < meta.entitled) {
+        this.notify('short-'+id,next.allocated ? 'partial' : 'unavailable',id,
+          {entitled:meta.entitled,allocated:next.allocated,country,cents:meta.cents});
+      }
+      this.thresholds(pool.free,poolState(this.kv).free);
+    }
+    this.kv.put(metaKey(id),meta);
+    if (!next.remaining && !next.pending) this.finishAttempts(id);
+    if (next.conflict) this.notify('conflict-'+id+'-'+country,'review',id,{error:'COUNTRY_CONFLICT'});
+    if (!next.conflict && !next.pending && (before.conflict || before.pending)) {
+      this.jobs.wake(id);
+      for (const job of this.jobs.rows("SELECT id FROM work WHERE orderId=? AND status='failed' AND error IN ('COUNTRY_CONFLICT','COUNTRY_UNKNOWN')",id)) this.jobs.retry(job.id);
+    }
+    if (before.remaining !== next.remaining || before.conflict !== next.conflict || before.pending !== next.pending) this.refreshFlow(id);
+    return next;
+  }
+  cancel(id,before) {
+    reduce(this.kv,id,0,true);
+    this.jobs.stop(id);
+    this.refreshFlow(id);
+    for (const award of before.history) {
+      const key = ref(id,award.id);
+      const phase = this.kv.get('edit:'+key)?.phase;
+      if (award.kind === 'card' && award.status !== 'redeemed') {
+        this.jobs.add('revoke',id,{key,awardId:award.id});
+      } else if (award.kind === 'gift' && award.status !== 'current' && !['committing','done'].includes(phase)) {
+        updateAward(this.kv,id,award.id,{status:'cancelled'});
+        releaseAward(this.kv,id,award.id);
+      } else {
+        this.notify('review-'+key,'review',id,{awardId:award.id,error:'CANCEL_REVIEW'});
+      }
+    }
+    return this.read(id);
+  }
+  refreshFlow(id) {
+    // The marketing workflow is triggered once. Keep the live counter current until its deadline.
+    if (this.kv.get('flow:'+id)) this.jobs.add('flow',id,{key:id+'/'+crypto.randomUUID()});
+  }
+  finishAttempts(id) {
+    this.jobs.sql.exec("UPDATE work SET status='skipped' WHERE orderId=? AND status='queued' AND type IN ('auto','reminder')",id);
+  }
+  draw(id,requestId,mode,now=Date.now()) {
+    const before = this.read(id);
+    const expected = 'wheel-spin-' + (before.history.length+1);
+    if (before.history.some(a=>a.id===requestId)) return before;
+    if (before.conflict || before.cancelled || before.pending || !before.remaining ||
+        requestId !== expected || (mode === 'auto') !== (now >= before.deadline)) return before;
+    const next = spin(this.kv,id,requestId,now,mode);
+    const award = next.history.at(-1);
+    if (award?.id !== requestId) throw fault('DRAW_MISMATCH');
+    if (award.kind === 'card') {
+      const code = 'IMEN-' + crypto.randomUUID().replaceAll('-','').toUpperCase();
+      updateAward(this.kv,id,requestId,{code});
+      this.kv.put(codeKey(code),{id,awardId:requestId});
+    }
+    this.jobs.add('delivery',id,{key:ref(id,requestId),awardId:requestId});
+    if (!next.remaining) {
+      this.finishAttempts(id);
+      if (mode === 'auto') this.jobs.add('summary',id);
+    }
+    this.refreshFlow(id);
+    return this.read(id);
+  }
+  view() {
+    const jobs = this.jobs.report();
+    const orders = this.jobs.purchases().map(id=>{
+      const meta = this.meta(id);
+      const {remaining,allocated,cancelled,conflict,history} = this.read(id);
+      return {...meta,remaining,allocated,cancelled,conflict,reminder:this.jobs.get('reminder/'+id)?.status || 'skipped',
+        history:history.map(a=>({...a,code:mask(a.code)}))};
+    });
+    const pool = poolState(this.kv);
+    const dates = this.kv.get('dates') ?? {};
+    return {...dates,jobs,orders,pool:{...pool,closed:pool.closed || Date.now() >= dates.close},
+      groups:{DE:pool.prizes,SI:poolState(this.kv,'SI').prizes,GB:poolState(this.kv,'GB').prizes}};
+  }
+  final(now=Date.now()) {
+    const pool = poolState(this.kv);
+    if (pool.reserved || this.jobs.get('telegram/final') || !(pool.closed || now >= this.kv.get('dates')?.close)) return;
+    if (!this.jobs.rows('SELECT id FROM purchases LIMIT 1').length) return;
+    if (this.jobs.rows(`SELECT id FROM work WHERE type IN ('delivery','auto','sync','revoke')
+        AND status NOT IN ('done','skipped') LIMIT 1`).length) return;
+    const {orders,jobs} = this.view();
+    const awards = orders.flatMap(o=>o.history);
+    if (orders.some(o=>o.conflict) || awards.some(a=>!completeAward(a))) return;
+    this.notify('final','final',null,{orders:orders.length,cancelled:orders.filter(o=>o.cancelled).length,
+      manual:awards.filter(a=>a.mode==='manual').length,auto:awards.filter(a=>a.mode==='auto').length,
+      gifts:awards.filter(a=>a.kind==='gift').length,cards:awards.filter(a=>a.kind==='card').length,
+      errors:jobs.filter(j=>j.error || j.tries).length});
+  }
+  mutate(action) {
+    const {type,sector,remaining,disabled,jobId} = action;
+    if (type === 'retry') {
+      this.jobs.retry(jobId);
+      return {before:'failed',after:'queued'};
+    }
+    const pool = poolState(this.kv);
+    if (type === 'reset') {
+      if (this.env.ENVIRONMENT !== 'dev') throw fault('FORBIDDEN');
+      for (const id of this.jobs.purchases()) {
+        for (const a of this.read(id).history) {
+          if (a.code) this.kv.delete(codeKey(a.code));
+          this.kv.delete('edit:'+ref(id,a.id));
+        }
+        for (const k of [metaKey(id),'wheel:v4:order:'+id,'flow:'+id]) this.kv.delete(k);
+      }
+      this.jobs.reset();
+      this.kv.delete('wheel:v4:inventory');
+      this.kv.put('resetAt',Date.now());
+      return {before:pool.free,after:poolState(this.kv).free};
+    }
+    if (type === 'resume' && Date.now() >= this.kv.get('dates')?.close) throw fault('CAMPAIGN_CLOSED');
+    const summarize = p=>type === 'stock' ? {sector,remaining:p.prizes[sector].remaining,disabled:p.prizes[sector].disabled} : p.paused;
+    if (!['pause','resume','stock'].includes(type)) throw fault('FORBIDDEN');
+    const change = type === 'stock' ? {sector,...(remaining!=null?{remaining}:{}),...(disabled!=null?{disabled}:{})} : {paused:type==='pause'};
+    configure(this.kv,change);
+    const after = poolState(this.kv);
+    this.thresholds(pool.free,after.free);
+    return {before:summarize(pool),after:summarize(after)};
+  }
+}

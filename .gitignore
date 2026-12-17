@@ -1,4 +1,5 @@
 .env
+.unlazy/
 .env.*
 .env-*
 !.env.example

@@ -1,174 +1,364 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deliverGift, issueCard, issueDeferredGift, operations } from '../worker/rewards.mjs';
-import { cartLinesDiscountsGenerateRun as run } from '../extensions/imen-wheel-reward/src/reward.js';
+import { deliverGift, issueCard, revokeCard, operations } from '../worker/rewards.mjs';
 
-const shop = { myshopifyDomain:'direct-beauty-ol3u8zii.myshopify.com', plan:{ partnerDevelopment:true } };
-const order = { id:'gid://shopify/Order/10', test:true, processedAt:'2026-11-19T13:05:00.000Z', displayFinancialStatus:'PAID', displayFulfillmentStatus:'UNFULFILLED',
-  customer:{ id:'gid://shopify/Customer/30' }, fulfillments:[], fulfillmentOrders:{ nodes:[{ status:'OPEN', requestStatus:'UNSUBMITTED' }], pageInfo:{} } };
-const variantId = 'gid://shopify/ProductVariant/100';
-const award = { id:'test-draw', sku:'10000080', expiresAt:Date.now()+30*86400000 };
-const code = 'IMEN-1234567890-AAA';
-const money = amount => ({ presentmentMoney:{ amount }, shopMoney:{ amount } });
+import {shopify, orderId, variantId, gift, card, code, total, zero, line, variants} from './fixtures/winter-shopify.mjs';
 
-function fakeShopify() {
-  const data = { order:structuredClone(order), shop:structuredClone(shop), discounts:new Map(), calls:[], mutations:[],
-    draft:{ id:'edit-1', originalOrder:{ id:order.id }, committed:false, stagedChanges:{ nodes:[] }, addedLineItems:{ nodes:[] } },
-    committed:false, checkoutSubtotal:'0.00' };
-  async function admin(operation, vars) {
-    const key = Object.keys(operations).find(k=>operations[k]===operation);
-    data.calls.push(key);
-    if (['add','free','commit','begin','issue'].includes(key)) data.mutations.push(key);
-    if (key==='order') return { order:data.order, shop:data.shop };
-    if (key==='shop') return { shop:data.shop };
-    if (key==='variants') return { productVariants:{ nodes:[
-      { sku:award.sku, id:'retired', product:{ status:'DRAFT' } },
-      { barcode:award.sku, id:variantId, product:{ status:'ACTIVE' } },
-    ], pageInfo:{} } };
-    if (key==='existingCode') return { codeDiscountNodeByCode:data.discounts.get(vars.code) };
-    if (key==='issue') {
-      data.input=vars.discount;
-      data.discounts.set(vars.discount.code,{ id:'discount-1', metafield:{ jsonValue:JSON.parse(vars.discount.metafields[0].value) },
-        codeDiscount:{ __typename:'DiscountCodeApp', endsAt:vars.discount.endsAt } });
-      return { discountCodeAppCreate:{ codeAppDiscount:{ discountId:'discount-1' }, userErrors:[] } };
-    }
-    if (key==='draft') return { node:data.draft };
-    if (key==='receipt') return { order:{ lineItems:{ nodes:data.committed ? [{
-      quantity:1, variant:{ id:variantId }, discountAllocations:[{discountApplication:{description:'IMEN '+award.id}}],
-    }] : [], pageInfo:{} } } };
-    const draft=data.draft;
-    if (key==='begin') return { orderEditBegin:{ calculatedOrder:draft, userErrors:[] } };
-    if (key==='add') {
-      draft.addedLineItems.nodes.push({ id:'new-line', quantity:1, variant:{ id:vars.variantId }, discountedUnitPriceSet:money('10.00') });
-      draft.stagedChanges.nodes.push({ __typename:'OrderStagedChangeAddVariant' });
-      return { orderEditAddVariant:{ calculatedOrder:draft, userErrors:[] } };
-    }
-    if (key==='free') {
-      draft.addedLineItems.nodes[0].discountedUnitPriceSet=money('0.00');
-      draft.stagedChanges.nodes.push({__typename:'OrderStagedChangeAddLineItemDiscount',description:vars.marker});
-      draft.totalOutstandingSet=money(data.checkoutSubtotal);
-      return { orderEditAddLineItemDiscount:{ calculatedOrder:draft, userErrors:[] } };
-    }
-    if (key==='commit') {
-      data.committed=true;
-      return { orderEditCommit:{ order:{ id:order.id }, userErrors:[] } };
-    }
-    throw Error('unexpected operation '+key);
-  }
-  const args={ orderId:order.id, award, admin, checkpoint:async next=>{args.state=structuredClone(next);} };
-  return { args, data, admin };
-}
-
-test('the order edit adds one exact active variant, discounts it and commits once',async()=>{
-  const {args,data}=fakeShopify();
-  const receipt=await deliverGift(args);
-  assert.equal(receipt.unitPrice,0);
-  assert.equal(receipt.variantId,variantId);
-  assert.equal(args.state.phase,'done');
+test('T11 adds repeat gifts as two individually discounted units and keeps the paid copy intact', async () => {
+  const { args, data } = shopify();
+  const paid = structuredClone(data.lines[0]);
+  const first = await deliverGift(args);
+  assert.deepEqual(first, { delivery:'order', orderId, variantId, quantity:1, unitPrice:0 });
+  assert.equal(args.state.phase, 'done');
+  assert.equal(data.calls.at(-1), 'order');
+  data.pageSize = 1;
+  const second = { ...args, state:null, award:{ ...gift, id:'wheel-spin-2' }, checkpoint:async next => { second.state = next; } };
+  await deliverGift(second);
+  await deliverGift(second);
   await deliverGift(args);
-  assert.deepEqual(data.mutations,['begin','add','free','commit']);
+  await deliverGift({ ...args, state:null }); // even a missing local checkpoint must not append a duplicate
+  assert.deepEqual(data.mutations, ['begin', 'add', 'free', 'commit', 'begin', 'add', 'free', 'commit']);
+  assert.deepEqual(data.lines, [paid, line('gift-edit-1', 'IMEN wheel-spin-1'), line('gift-edit-2', 'IMEN wheel-spin-2')]);
+  assert.deepEqual(data.order.totalOutstandingSet, zero());
+  assert.match(operations.add, /quantity:1, allowDuplicates:true/);
+  assert.match(operations.free, /percentValue:100/);
 });
 
-test('a lost mutation response reuses the existing draft or the committed receipt',async()=>{
-  for (const lost of ['add','free','commit']) {
-    const {args,data,admin}=fakeShopify();
-    args.admin=async(op,vars)=>{
-      const result=await admin(op,vars);
-      if (operations[lost]===op) { args.admin=admin; throw Error('timeout'); }
-      return result;
+test('T14 resumes a lost staging response or committed receipt without repeating a mutation', async () => {
+  for (const lose of ['add', 'free', 'commit']) {
+    const { args, data } = shopify();
+    data.lose = lose;
+    await assert.rejects(deliverGift(args), { code:'SHOPIFY_UNAVAILABLE', message:'SHOPIFY_UNAVAILABLE' });
+    if (lose === 'commit') {
+      data.drafts.clear();
+      data.order.fulfillments.push({ id:'shipped' });
+    }
+    await deliverGift({ ...args, state:structuredClone(args.state) });
+    assert.equal(args.state.phase, 'done');
+    assert.deepEqual(data.mutations, ['begin', 'add', 'free', 'commit']);
+    assert.equal(data.lines.length, 2);
+  }
+});
+
+test('T14 interrupted requests discard isolated, incomplete drafts but only retry commit on the original edit', async () => {
+  for (const lost of ['add', 'free', 'commit']) {
+    const { args, data } = shopify();
+    const { admin } = args;
+    args.admin = (op, vars) => {
+      if (op === operations[lost]) throw Object.assign(Error('rate limited'), { status:429 });
+      return admin(op, vars);
     };
-    await assert.rejects(deliverGift(args),/timeout/);
-    await deliverGift(args);
-    assert.deepEqual(data.mutations,['begin','add','free','commit']);
+    await assert.rejects(deliverGift(args), { code:'THROTTLED' });
+    await deliverGift({ ...args, admin });
+    assert.equal(data.drafts.size, lost === 'commit' ? 1 : 2);
+    assert.equal(data.mutations.filter(x => x === 'commit').length, 1);
+    assert.equal(data.drafts.get('edit-1').committed, lost === 'commit');
+    assert.equal(data.lines.length, 2);
   }
 });
 
-test('a positive customer balance prevents commit and a prior fulfillment prevents editing',async()=>{
-  const unsafe=fakeShopify();
-  unsafe.data.checkoutSubtotal='0.01';
-  await assert.rejects(deliverGift(unsafe.args),{code:'RECONCILE_REQUIRED'});
-  assert.equal(unsafe.data.committed,false);
-  const started=fakeShopify();
-  started.data.order.fulfillmentOrders.nodes[0].requestStatus='SUBMITTED';
-  await assert.rejects(deliverGift(started.args),{code:'FULFILLMENT_STARTED'});
-  assert.deepEqual(started.data.mutations,[]);
+test('T14 a failed checkpoint never permits a new order edit for a committed gift', async () => {
+  for (const phase of ['committing', 'done']) {
+    const { args, data } = shopify();
+    const persist = args.checkpoint;
+    args.checkpoint = async state => {
+      if (state.phase === phase) throw Error('storage unavailable');
+      await persist(state);
+    };
+    await assert.rejects(deliverGift(args), /storage unavailable/);
+    assert.equal(data.lines.length, phase === 'committing' ? 1 : 2);
+    await assert.rejects(deliverGift({ ...args, award:{ ...gift, id:'wheel-spin-2' } }), { code:'STATE_MISMATCH' });
+    await deliverGift({ ...args, checkpoint:persist });
+    assert.deepEqual(data.mutations, ['begin', 'add', 'free', 'commit']);
+    assert.equal(args.state.phase, 'done');
+  }
 });
 
-test('a request lost before staging can resume on a fresh edit without committing the abandoned draft',async()=>{
-  const {args,data,admin}=fakeShopify();
-  let began=0;
-  let lost=false;
-  args.admin=async(op,vars)=>{
-    if (op===operations.begin && ++began===2) {
-      data.draft={id:'edit-2',originalOrder:{id:order.id},committed:false,stagedChanges:{nodes:[]},addedLineItems:{nodes:[]}};
-    }
-    if (op===operations.add && !lost) {lost=true; throw Error('lost before delivery');}
-    return admin(op,vars);
-  };
-  await assert.rejects(deliverGift(args),/lost before delivery/);
+test('a partial refund retains a win, but fulfillment blocks even the beginning of an edit', async () => {
+  const { args, data } = shopify();
+  data.order.displayFinancialStatus = 'PARTIALLY_REFUNDED';
+  data.order.fulfillments.push({ id:'shipping' });
+  await assert.rejects(deliverGift(args), { code:'FULFILLMENT_STARTED' });
+  assert.deepEqual(data.mutations, []);
+  data.order.fulfillments = [];
   await deliverGift(args);
-  assert.deepEqual(data.mutations,['begin','begin','add','free','commit']);
-  assert.equal(args.state.editId,'edit-2');
+  assert.equal(data.lines.length, 2);
 });
 
-test('Shopify can confirm an already committed edit even when a line has no discount allocation',async()=>{
-  const {args,data}=fakeShopify();
-  args.state={ phase:'committing', orderId:order.id, awardId:award.id, variantId, editId:data.draft.id };
-  data.draft.committed=true;
-  assert.equal((await deliverGift(args)).delivery,'order');
-  assert.equal(args.state.phase,'done');
-  assert.deepEqual(data.mutations,[]);
+test('only a unique, active, exact match by SKU or any barcode is eligible', async () => {
+  for (const candidates of [variants().slice(0, 1), [...variants(), { sku:gift.sku, id:'other', product:{ status:'ACTIVE' } }]]) {
+    const { args, data } = shopify();
+    data.variants = candidates;
+    await assert.rejects(deliverGift(args), { code:'VARIANT_MISSING' });
+    assert.deepEqual(data.mutations, []);
+  }
+  const { args, data } = shopify();
+  data.variants = [{ sku:gift.sku, id:variantId, product:{ status:'ACTIVE' } }];
+  await deliverGift(args);
+  assert.equal(data.lines.length, 2);
 });
 
-test('a live store cannot issue checkout codes or edit orders; a real order cannot get a discount',async()=>{
-  const {args,data,admin}=fakeShopify();
-  data.shop.plan.partnerDevelopment=false;
-  await assert.rejects(deliverGift(args),{code:'TEST_SHOP_REQUIRED'});
-  await assert.rejects(issueCard({admin,order,code,award:{...award,amount:20}}),{code:'TEST_SHOP_REQUIRED'});
-  await assert.rejects(issueCard({admin,order:{...order,test:false},code,award}),{code:'TEST_ORDER_REQUIRED'});
-  assert.deepEqual(data.mutations,[]);
+test('the exact gift must be free in both currencies with an unchanged preview total and no balance', async () => {
+  for (const tamper of [
+    d => { d.totalOutstandingSet.shopMoney.amount = '0.01'; },
+    d => { d.totalPriceSet.presentmentMoney.amount = '511.03'; },
+    d => { d.addedLineItems.nodes[0].discountedUnitPriceSet.presentmentMoney.amount = '1.00'; },
+    d => { d.addedLineItems.nodes[0].variant.id = 'other'; },
+    d => { d.addedLineItems.nodes[0].quantity = 2; },
+    d => { d.addedLineItems.nodes[0].hasStagedLineItemDiscount = false; },
+    d => { d.stagedChanges.nodes[1].value.percentage = 99; },
+    d => { d.stagedChanges.nodes.push({ __typename:'OrderStagedChangeRemoveShippingLine' }); },
+    d => { d.originalOrder.id = 'other'; },
+  ]) {
+    const { args, data } = shopify();
+    data.after = (key, result) => { if (key === 'free') tamper(result.orderEditAddLineItemDiscount.calculatedOrder); };
+    await assert.rejects(deliverGift(args), { code:'RECONCILE_REQUIRED' });
+    assert.equal(data.mutations.includes('commit'), false);
+  }
 });
 
-test('codes recover after response loss, expire at exact award time and preserve an existing cart',async()=>{
-  const {admin,data}=fakeShopify();
-  const args={admin,order,code,award};
-  await issueDeferredGift(args);
-  const result=await issueDeferredGift(args);
-  assert.deepEqual(data.mutations,['issue']);
-  assert.equal(data.input.usageLimit,1);
-  assert.deepEqual(data.input.context,{customers:{add:[order.customer.id]}});
-  assert.equal(data.input.startsAt,order.processedAt);
-  assert.equal(data.input.endsAt,new Date(Math.floor(award.expiresAt/1000)*1000).toISOString());
-  assert.equal(new URL(result.cartUrl).searchParams.get('redirect'),'/apps/imen-wheel/cart?imen_reward='+code+'&imen_variant=100');
-  await assert.rejects(issueDeferredGift({...args,award:{...award,id:'other'}}),{code:'CODE_COLLISION'});
+test('the pre-commit refresh catches address, payment, price, editability and fulfillment changes', async () => {
+  for (const [change, code] of [
+    [d => { d.order.shippingAddress = null; }, 'COUNTRY_UNKNOWN'],
+    [d => { d.order.shippingAddress.countryCodeV2 = 'SI'; }, 'COUNTRY_CONFLICT'],
+    [d => { d.order.cancelledAt = '2026-12-22T14:00:00Z'; }, 'ORDER_NOT_PAID'],
+    [d => { d.order.displayFinancialStatus = 'REFUNDED'; }, 'ORDER_NOT_PAID'],
+    [d => { d.lines[0].discountedTotalSet.shopMoney.amount = '1.00'; }, 'RECONCILE_REQUIRED'],
+    [d => { d.order.merchantEditable = false; }, 'ORDER_NOT_EDITABLE'],
+    [d => { d.order.fulfillmentOrders.nodes[0].requestStatus = 'SUBMITTED'; }, 'FULFILLMENT_STARTED'],
+    [d => { d.order.fulfillmentOrders.pageInfo.hasNextPage = true; }, 'FULFILLMENT_UNVERIFIED'],
+  ]) {
+    const { args, data } = shopify();
+    data.after = key => { if (key === 'free') change(data); };
+    await assert.rejects(deliverGift(args), { code });
+    assert.equal(data.mutations.includes('commit'), false);
+  }
 });
 
-const line=(id,variant,amount,quantity=1,reward=null)=>({id,quantity,reward:reward?{value:reward}:null,
-  cost:{totalAmount:{amount}},merchandise:{__typename:'ProductVariant',id:variant,product:{isGiftCard:false}}});
-const checkout=(config,lines,currencyCode='EUR')=>run({cart:{lines,cost:{subtotalAmount:{currencyCode}}},
-  discount:{metafield:{jsonValue:config}}}).operations;
-
-test('card limits the EUR amount to paid merchandise, excludes shipping and discards unused value',async()=>{
-  const {admin,data}=fakeShopify();
-  await issueCard({admin,order,code,award:{...award,amount:20,expiresAt:null}});
-  const config=JSON.parse(data.input.metafields[0].value);
-  const basket=[line('item','item','8.56'),line('prize',variantId,'5.00',1,'OTHER-PRIZE')];
-  const [op]=checkout(config,basket);
-  const [discount]=op.orderDiscountsAdd.candidates;
-  assert.deepEqual(discount.value,{fixedAmount:{amount:'8.56'}});
-  assert.deepEqual(discount.targets,[{orderSubtotal:{excludedCartLineIds:['prize']}}]);
-  assert.deepEqual(checkout(config,basket,'USD'),[]);
-  assert.deepEqual(checkout(config,[line('free','item','0.00')]),[]);
+test('an acknowledged edit is not a receipt if any original price, free line or order total is wrong', async () => {
+  for (const change of [
+    d => d.lines.pop(),
+    d => { d.lines[0].discountedTotalSet.presentmentMoney.amount = '509'; },
+    d => { d.lines[1].discountedUnitPriceAfterAllDiscountsSet.shopMoney.amount = '0.01'; },
+    d => { d.lines[1].discountAllocations = []; },
+    d => { d.lines[1].currentQuantity = 0; },
+    d => d.lines.push(line('second', 'IMEN wheel-spin-1')),
+    d => { d.order.currentTotalPriceSet.shopMoney.amount = '120.01'; },
+    d => { d.order.totalOutstandingSet.presentmentMoney.amount = '0.01'; },
+  ]) {
+    const { args, data } = shopify();
+    data.after = key => { if (key === 'commit') change(data); };
+    await assert.rejects(deliverGift(args), { code:'RECONCILE_REQUIRED' });
+    assert.equal(args.state.phase, 'committing');
+    await assert.rejects(deliverGift(args), { code:'RECONCILE_REQUIRED' });
+    data.drafts.clear();
+    await assert.rejects(deliverGift(args), { code:'RECONCILE_REQUIRED' });
+    assert.deepEqual(data.mutations, ['begin', 'add', 'free', 'commit']);
+  }
 });
 
-test('the deferred code targets one winning unit only and requires a separate paid unit',()=>{
-  const config={kind:'gift',variantId,code};
-  const gift=line('gift',variantId,'50.00',1,code);
-  const markedOther=line('other','another','25.00',1,'OTHER-CODE');
-  assert.deepEqual(checkout(config,[gift,markedOther]),[]);
-  assert.deepEqual(checkout(config,[gift,line('free','item','0.00')]),[]);
-  assert.deepEqual(checkout(config,[gift,line('paid','item','20.00')],'USD'),[]);
-  const [op]=checkout(config,[gift,markedOther,line('paid','item','0.01')]);
-  assert.deepEqual(op.productDiscountsAdd.candidates[0].targets,[{cartLine:{id:'gift',quantity:1}}]);
-  assert.equal(checkout(config,[line('pair',variantId,'100',2)]).length,1);
+test('T12 sends one fixed, non-combinable merchandise discount with a single global use lasting 90 days', async () => {
+  const { coupon, data } = shopify();
+  const result = await issueCard(coupon);
+  const { input, note } = data;
+  assert.deepEqual(result, { discountId:'gid://shopify/DiscountCodeNode/1', expiresAt:card.expiresAt });
+  assert.match(operations.issue, /discountCodeBasicCreate\(basicCodeDiscount:/);
+  assert.equal(input.code, code);
+  assert.equal(input.usageLimit, 1);
+  assert.deepEqual(input.context, { all:'ALL' });
+  assert.deepEqual(input.combinesWith, { orderDiscounts:false, productDiscounts:false, shippingDiscounts:false });
+  assert.equal(input.minimumRequirement, undefined);
+  assert.deepEqual(input.customerGets, {
+    items:{ all:true }, appliesOnOneTimePurchase:true, appliesOnSubscription:false,
+    value:{ discountAmount:{ amount:'200.00', appliesOnEachItem:false } },
+  });
+  assert.equal(input.startsAt, '2026-12-22T13:05:00.782Z');
+  assert.equal(Date.parse(input.endsAt) - Date.parse(input.startsAt), 90 * 86400000);
+  assert.equal(note.ownerId, orderId);
+  assert.equal(note.namespace, '$app');
+  assert.equal(note.compareDigest, null);
+  assert.deepEqual(JSON.parse(note.value), { awardId:card.id, amountEUR:200, ...result });
+  assert.equal(JSON.stringify(note).includes(code), false);
+  assert.deepEqual(data.mutations, ['issue', 'record']);
+  assert.deepEqual(data.lines, [line('paid')]);
+});
+
+test('distinct card wins get separate codes and order notes without overwriting a previous win', async () => {
+  const { coupon, data } = shopify();
+  const first = await issueCard(coupon);
+  const second = await issueCard({ ...coupon, code:code + '1', award:{ ...card, id:'wheel-spin-3', amount:25 } });
+  assert.notEqual(first.discountId, second.discountId);
+  assert.equal(data.notes.size, 2);
+  assert.equal(data.discounts.size, 2);
+  assert.deepEqual([...data.notes.values()].map(note => note.jsonValue.amountEUR), [200, 25]);
+  await assert.rejects(issueCard({ ...coupon, code:code + '2' }), { code:'RECONCILE_REQUIRED' });
+  assert.deepEqual(data.mutations, ['issue', 'record', 'issue', 'record']);
+});
+
+test('T14 after a timeout during create or note persistence the same code and note are reused', async () => {
+  for (const lose of ['issue', 'record']) {
+    const { coupon, data } = shopify();
+    data.lose = lose;
+    await assert.rejects(issueCard(coupon), { code:'SHOPIFY_UNAVAILABLE', message:'SHOPIFY_UNAVAILABLE' });
+    const retry = await issueCard(coupon);
+    assert.deepEqual(await issueCard(coupon), retry);
+    assert.equal(data.discounts.size, 1);
+    assert.deepEqual(data.mutations, ['issue', 'record']);
+  }
+});
+
+test('foreign, edited, expired or already redeemed codes never cause a second issue', async () => {
+  for (const change of [
+    d => { d.__typename = 'DiscountCodeApp'; },
+    d => { d.tags = []; },
+    d => { d.usageLimit = 2; },
+    d => { d.combinesWith.shippingDiscounts = true; },
+    d => { d.minimumRequirement = { __typename:'DiscountMinimumSubtotal' }; },
+    d => { d.status = 'EXPIRED'; },
+    d => { d.endsAt = '2027-03-25T13:05:00Z'; },
+    d => { d.asyncUsageCount = 1; },
+    d => { d.codes.nodes.push({ code:'EXTRA' }); },
+    d => { d.customerGets.value.amount.currencyCode = 'USD'; },
+    d => { d.customerGets.value.amount.amount = '200.01'; },
+    d => { d.customerGets.value.appliesOnEachItem = true; },
+  ]) {
+    const { coupon, data, discount } = shopify();
+    data.lose = 'issue';
+    await assert.rejects(issueCard(coupon), { code:'SHOPIFY_UNAVAILABLE' });
+    change(discount());
+    await assert.rejects(issueCard(coupon), e => ['CODE_COLLISION', 'CODE_UNAVAILABLE'].includes(e.code));
+    assert.deepEqual(data.mutations, ['issue']);
+  }
+});
+
+test('a mismatched note, order, award or discount ID blocks both reuse and deactivation', async () => {
+  for (const change of [
+    ({ coupon }) => { coupon.award.id = 'wheel-spin-4'; },
+    ({ coupon }) => { coupon.award.discountId = 'another'; },
+    ({ data }) => { data.notes.get(data.note.key).jsonValue.amountEUR = 25; },
+    ({ data }) => { data.order.id = 'gid://shopify/Order/20'; },
+  ]) {
+    const fake = shopify();
+    const { data, coupon } = fake;
+    await issueCard(coupon);
+    change(fake);
+    await assert.rejects(issueCard(coupon), e => ['CODE_COLLISION', 'ORDER_MISMATCH'].includes(e.code));
+    data.order.displayFinancialStatus = 'REFUNDED';
+    await assert.rejects(revokeCard(coupon), e => ['CODE_COLLISION', 'ORDER_MISMATCH'].includes(e.code));
+    assert.deepEqual(data.mutations, ['issue', 'record']);
+  }
+});
+
+test('T13 deactivates only after full cancellation and reconciles a lost response', async () => {
+  const { data, coupon, discount } = shopify();
+  Object.assign(coupon.award, await issueCard(coupon), { status:'issued' });
+  data.order.displayFinancialStatus = 'PARTIALLY_REFUNDED';
+  await assert.rejects(revokeCard(coupon), { code:'ORDER_NOT_CANCELLED' });
+  assert.equal(discount().status, 'ACTIVE');
+  data.order.cancelledAt = '2026-12-23T00:00:00Z';
+  data.lose = 'deactivate';
+  await assert.rejects(revokeCard(coupon), { code:'SHOPIFY_UNAVAILABLE' });
+  assert.deepEqual(await revokeCard(coupon), { status:'revoked' });
+  assert.deepEqual(data.mutations, ['issue', 'record', 'deactivate']);
+  assert.equal(data.usageQuery, 'discount_code:"' + code + '"');
+  assert.equal(discount().status, 'EXPIRED');
+});
+
+test('cancellation during creation stops issuance and allows revoking the exact unfinished code', async () => {
+  const { data, coupon } = shopify();
+  coupon.award.status = 'adding';
+  data.after = key => { if (key === 'issue') data.order.displayFinancialStatus = 'REFUNDED'; };
+  await assert.rejects(issueCard(coupon), { code:'ORDER_NOT_PAID' });
+  assert.equal(data.notes.size, 0);
+  assert.deepEqual(await revokeCard(coupon), { status:'revoked' });
+  assert.deepEqual(data.mutations, ['issue', 'deactivate']);
+});
+
+test('invalid award metadata, tampered codes, or shortened deadlines are rejected before contacting Shopify', async () => {
+  const { data, coupon } = shopify();
+  for (const patch of [
+    { code:code + '1' }, { amount:201 }, { expiresAt:card.expiresAt - 1 }, { kind:'gift' },
+  ]) {
+    await assert.rejects(issueCard({ ...coupon, award:{ ...card, ...patch } }), { code:'INVALID_REWARD' });
+  }
+  assert.deepEqual(data.calls, []);
+});
+
+test('usage counters or a matching order prevent return of a redeemed code to the fund', async () => {
+  for (const source of ['discount', 'code', 'race', 'order']) {
+    const { data, coupon, discount } = shopify();
+    await issueCard(coupon);
+    data.order.displayFinancialStatus = 'REFUNDED';
+    if (source === 'discount') discount().asyncUsageCount = 1;
+    if (source === 'code') discount().codes.nodes[0].asyncUsageCount = 1;
+    if (source === 'race') data.after = key => { if (key === 'deactivate') discount().asyncUsageCount = 1; };
+    if (source === 'order') data.used = [{ discountCodes:[code.toLowerCase()] }];
+    assert.deepEqual(await revokeCard(coupon), { status:'redeemed' });
+    assert.equal(data.mutations.includes('deactivate'), source === 'order' || source === 'race');
+  }
+});
+
+test('failed deactivation, missing known codes, and ambiguous order matches stay unresolved', async () => {
+  const { data, coupon, discount } = shopify();
+  data.order.displayFinancialStatus = 'VOIDED';
+  assert.deepEqual(await revokeCard(coupon), { status:'absent' });
+  for (const status of ['adding', 'issued']) {
+    await assert.rejects(revokeCard({ ...coupon, award:{ ...card, status } }), { code:'RECONCILE_REQUIRED' });
+  }
+  data.order.displayFinancialStatus = 'PAID';
+  await issueCard(coupon);
+  data.order.displayFinancialStatus = 'REFUNDED';
+  data.after = key => { if (key === 'deactivate') discount().status = 'ACTIVE'; };
+  await assert.rejects(revokeCard(coupon), { code:'RECONCILE_REQUIRED' });
+  data.after = null;
+  data.used = [{ discountCodes:['OTHER'] }];
+  await assert.rejects(revokeCard(coupon), { code:'RECONCILE_REQUIRED' });
+  data.discounts.clear();
+  await assert.rejects(revokeCard(coupon), { code:'RECONCILE_REQUIRED' });
+});
+
+test('Shopify rejection or a partial response does not leak codes or masquerade as a miss', async () => {
+  const { coupon, data } = shopify();
+  const partial = async () => ({ shop:data.shop, order:{ ...data.order, win:null } });
+  await assert.rejects(issueCard({ ...coupon, admin:partial }), { code:'SHOPIFY_RESPONSE' });
+  const rejected = async (op, vars) => op === operations.issue
+    ? { discountCodeBasicCreate:{ userErrors:[{ message:'Code already taken ' + code }] } }
+    : coupon.admin(op, vars);
+  await assert.rejects(issueCard({ ...coupon, admin:rejected }), { code:'SHOPIFY_REJECTED', message:'SHOPIFY_REJECTED' });
+  assert.deepEqual(data.mutations, []);
+});
+
+test('only an explicitly configured development store can use a simulated USD discount', async () => {
+  const { coupon, data } = shopify();
+  data.shop.currencyCode = 'USD';
+  await assert.rejects(issueCard(coupon), { code:'SHOP_CURRENCY' });
+  coupon.env.DEV_SIMULATE_EUR = 'true';
+  await issueCard(coupon);
+  assert.equal(data.input.customerGets.value.discountAmount.amount, '240.00');
+  assert.match(data.input.title, /DEV SIMULATION/);
+  assert.equal(JSON.parse(data.note.value).simulatedUSD, 240);
+  assert.equal(JSON.parse(data.note.value).amountEUR, 200);
+});
+
+test('production permits real EUR orders only, with the configured store boundary enforced on every path', async () => {
+  const { coupon, args, data } = shopify();
+  coupon.env.ENVIRONMENT = 'production';
+  await assert.rejects(issueCard(coupon), { code:'SHOP_MISMATCH' });
+  await assert.rejects(deliverGift(args), { code:'SHOP_MISMATCH' });
+  data.shop.plan.partnerDevelopment = false;
+  await assert.rejects(issueCard(coupon), { code:'ORDER_MISMATCH' });
+  data.order.test = false;
+  data.shop.currencyCode = 'USD';
+  coupon.env.DEV_SIMULATE_EUR = 'true';
+  await assert.rejects(issueCard(coupon), { code:'SHOP_CURRENCY' });
+  data.shop.currencyCode = 'EUR';
+  await assert.rejects(issueCard(coupon), { code:'SHOP_CURRENCY' });
+  delete coupon.env.DEV_SIMULATE_EUR;
+  assert.deepEqual(data.mutations, []);
+  await issueCard(coupon);
+  await deliverGift(args);
+  data.shop.myshopifyDomain = 'another-shop.myshopify.com';
+  data.order.cancelledAt = '2026-12-23T00:00:00Z';
+  await assert.rejects(revokeCard(coupon), { code:'SHOP_MISMATCH' });
+  assert.deepEqual(data.mutations, ['issue', 'record', 'begin', 'add', 'free', 'commit']);
 });

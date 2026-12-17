@@ -55,15 +55,22 @@ export async function readBody(request, limit) {
   return buffer;
 }
 
-// The last eligible payment is December 31 and the final spin day is January 7,
-// both in the merchant's time zone. Test orders can enter ahead of December 18.
-export function campaignDates(ianaTimezone) {
-  const format = new Intl.DateTimeFormat('en-GB', { timeZone: ianaTimezone, timeZoneName: 'longOffset' });
-  function midnight(iso) {
-    const utc = Date.parse(iso + 'T00:00:00Z');
-    const offset = format.formatToParts(utc).find(part => part.type === 'timeZoneName').value;
-    if (offset === 'GMT') return utc;
-    return Date.parse(iso + 'T00:00:00' + offset.slice(3));
+// Convert each local midnight separately, including half-hour and daylight-saving offsets.
+export function campaignDates(ianaTimezone, env = {}) {
+  if (!ianaTimezone) throw Error('Missing shop time zone');
+  const format = new Intl.DateTimeFormat('en-GB', {timeZone:ianaTimezone, timeZoneName:'longOffset'});
+  function midnight(day) {
+    const time = day + 'T00:00:00';
+    const offset = format.formatToParts(Date.parse(time + 'Z')).find(p => p.type === 'timeZoneName').value;
+    return Date.parse(time + (offset === 'GMT' ? 'Z' : offset.slice(3)));
   }
-  return {testStart: midnight('2026-11-19'), close: midnight('2027-01-01'), deadline: midnight('2027-01-08')};
+  const dev = env.ENVIRONMENT === 'dev';
+  const start = dev ? Date.parse(env.DEV_START) : midnight('2026-12-18');
+  const close = dev ? Date.parse(env.DEV_CLOSE) : midnight('2027-01-01');
+  const launch = Date.parse(env.RELEASE_AT);
+  if (!(start < close) || (env.ENVIRONMENT && !Number.isFinite(launch))) throw Error('Invalid campaign dates');
+  return {
+    start:Math.max(start, launch || start), close, timezone:ianaTimezone,
+    remindAfter:dev ? 60_000 : 30 * 60_000, automaticAfter:dev ? 180_000 : 3 * 3600_000,
+  };
 }

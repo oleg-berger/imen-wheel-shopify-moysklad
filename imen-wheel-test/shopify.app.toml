@@ -14,15 +14,51 @@ api_version = "2026-10"
 [[webhooks.subscriptions]]
 topics = ["orders/paid"]
 uri = "https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/webhooks/orders-paid"
-include_fields = ["admin_graphql_api_id", "test", "discount_codes"]
+include_fields = ["admin_graphql_api_id", "test"]
 
+[[webhooks.subscriptions]]
+topics = ["orders/updated"]
+uri = "https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/webhooks/orders-updated"
+include_fields = ["admin_graphql_api_id", "test", "updated_at"]
+
+[[webhooks.subscriptions]]
+topics = ["orders/cancelled"]
+uri = "https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/webhooks/orders-cancelled"
+include_fields = ["admin_graphql_api_id", "test", "cancelled_at"]
+
+[[webhooks.subscriptions]]
+topics = ["refunds/create"]
+uri = "https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/webhooks/refunds-create"
+include_fields = ["order_id", "id"]
+
+# Preserve the installed dev proxy registration during an update-only release.
+# The Worker returns 404 for all storefront/cart requests. Omit this block in production.
 [app_proxy]
 url = "https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/storefront"
 subpath = "imen-wheel"
 prefix = "apps"
 
 [access_scopes]
-scopes = "read_orders,read_customers,read_products,write_discounts,write_order_edits,read_merchant_managed_fulfillment_orders,read_third_party_fulfillment_orders,write_app_proxy"
+scopes = "read_orders,write_orders,read_customers,read_products,write_discounts,write_order_edits,read_merchant_managed_fulfillment_orders,read_third_party_fulfillment_orders,write_metaobjects,write_app_proxy"
 
 [auth]
 redirect_urls = ["https://shopify.dev/apps/default-app-home/api/auth"]
+
+[metaobjects.app.imen_wheel_reminder]
+name = "IMÉN Wheel Reminder"
+access.admin = "merchant_read"
+
+[metaobjects.app.imen_wheel_reminder.fields.order_number]
+name = "Shopify order ID"
+type = "single_line_text_field"
+required = true
+
+[metaobjects.app.imen_wheel_reminder.fields.attempts]
+name = "Remaining spins"
+type = "number_integer"
+required = true
+
+[metaobjects.app.imen_wheel_reminder.fields.locale]
+name = "Language"
+type = "single_line_text_field"
+required = true

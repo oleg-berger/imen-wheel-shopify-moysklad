@@ -41,28 +41,80 @@ const shippingRules = [
   },
 ];
 
-function storedRule(entry) {
-  // Older SI/IL reservations stored only a boolean.
-  const id = entry?.shippingRule ?? (entry?.restricted ? 'chemicals' : null);
-  return shippingRules.find(rule => rule.id === id);
+// This campaign has its own ledger. Never import expiring demo holds or preset wins.
+const inventoryKey = 'wheel:v4:inventory';
+const orderKey = orderId => 'wheel:v4:order:' + orderId;
+const cardValidity = 90 * 86_400_000;
+
+function fail(code) {
+  throw Object.assign(new Error(code), {code});
 }
 
-const giftValidity = 30 * 24 * 60 * 60 * 1000;
-const inventoryKey = 'wheel:v3:inventory';
-const orderKey = orderId => 'wheel:v3:order:' + orderId;
+export function countryCode(value) {
+  const country = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  return /^[A-Z]{2}$/.test(country) && !['XX', 'ZZ'].includes(country) ? country : null;
+}
+
+function ruleFor(country) {
+  return shippingRules.find(rule => rule.countries.includes(country));
+}
+
+function freshPool() {
+  return {
+    stock: [...limits], disabled: limits.map(() => false),
+    won: limits.map(() => 0), drawn: limits.map(() => 0),
+    // A returned SKU goes behind the other variants. Editing stock never advances the cycle.
+    variants: catalog.map(p => p.variants.length
+      ? Array.from({length: p.limit}, (_, i) => i % p.skus.length)
+      : null),
+    reserved: 0, byRule: Object.fromEntries(shippingRules.map(rule => [rule.id, 0])),
+    closed: false, paused: false,
+  };
+}
 
 function inventory(storage) {
-  return storage.get(inventoryKey) ?? { stock: [...limits], holds: [], fixtureAssigned: false };
+  return storage.get(inventoryKey) ?? freshPool();
 }
 
-function weightedPrizes(stock, rule) {
+// The two sets of prohibited prizes are disjoint, so the two groups together
+// can receive the entire catalog. Check total capacity and each group separately.
+// This stays sufficient even after a sector is disabled or its stock changes.
+function capacity(pool, rule) {
+  const units = catalog.reduce((sum, prize) => {
+    if (pool.disabled[prize.sector] || rule?.excludes(prize)) return sum;
+    return sum + pool.stock[prize.sector];
+  }, 0);
+  return units - (rule ? pool.byRule[rule.id] : pool.reserved);
+}
+
+function weightedPrizes(pool, rule) {
+  const protectedGroups = shippingRules.filter(other => other !== rule && capacity(pool, other) === 0);
+  const prizes = catalog.map(p => {
+    const i = p.sector;
+    const shippingRestricted = rule?.excludes(p) ?? false;
+    const disabled = pool.disabled[i];
+    const remaining = pool.stock[i];
+    const reason = disabled ? 'disabled' : shippingRestricted ? 'shipping-restricted'
+      : !remaining ? 'sold-out' : protectedGroups.some(group => !group.excludes(p)) ? 'reserved' : null;
+    return {
+      ...p, skus: [...p.skus], variants: [...p.variants],
+      remaining, disabled, shippingRestricted, reason, won: pool.won[i], drawn: pool.drawn[i],
+      baseChance: 100 * p.limit / totalUnits, chance: 0,
+    };
+  });
+
+  const available = prizes.filter(p => !p.reason);
+  if (!available.length) return prizes;
+
+  // Keep 75fa4dc's whole-point transfers for exhausted (or protected) sectors.
   // In these integer units 152 is one percentage point and 15200 is 100%.
-  const excluded = catalog.map(p => rule?.excludes(p) ?? false);
-  const weights = limits.map((limit, i) => stock[i] > 0 && !excluded[i] ? limit * 100 : 0);
-  const availableCards = catalog.filter(p => p.kind === 'card' && weights[p.sector] > 0);
-  if (availableCards.length) {
-    for (const p of catalog) {
-      if (stock[p.sector] > 0 || excluded[p.sector]) continue;
+  const weights = prizes.map(p => p.reason ? 0 : p.limit * 100);
+  const availableCards = available.filter(p => p.kind === 'card');
+  let excludedUnits = 0;
+  for (const p of prizes) {
+    if (p.disabled || p.shippingRestricted) {
+      excludedUnits += p.limit;
+    } else if (p.reason && availableCards.length) {
       const freed = p.limit * 100;
       const parts = Math.max(1, Math.floor(freed / totalUnits));
       for (let i = 0; i < parts; i++) {
@@ -71,142 +123,225 @@ function weightedPrizes(stock, rule) {
       }
     }
   }
+  // With no cards, normalization spreads the depleted share proportionally.
+  // Shipping and disabled shares are pooled once, then divided equally.
   const total = weights.reduce((sum, weight) => sum + weight, 0);
-  // Keep the shipping share separate from the usual sold-out transfer to cards.
-  const excludedUnits = limits.reduce((sum, n, i) => excluded[i] ? sum + n : sum, 0);
-  const freed = 100 * excludedUnits / totalUnits;
-  const recipients = weights.filter(weight => weight > 0).length;
-  return catalog.map(p => ({
-    ...p, skus: [...p.skus], variants: [...p.variants],
-    remaining: stock[p.sector], shippingRestricted: excluded[p.sector],
-    chance: weights[p.sector] ? (100 - freed) * weights[p.sector] / total + freed / recipients : 0,
-  }));
+  const excludedShare = 100 * excludedUnits / totalUnits;
+  for (const p of available) {
+    p.chance = (100 - excludedShare) * weights[p.sector] / total + excludedShare / available.length;
+  }
+  return prizes;
 }
 
 export function listPrizes() {
-  return weightedPrizes(limits);
+  return weightedPrizes(freshPool());
 }
 
-function unexpired(deadline, now) {
-  return deadline === null || now < deadline;
-}
-
-function freeEligibleUnits(pool, now, rule) {
-  const stock = pool.stock.reduce((sum, n, i) => rule.excludes(catalog[i]) ? sum : sum + n, 0);
-  return pool.holds.reduce((left, hold) =>
-    storedRule(hold) === rule && unexpired(hold.deadline, now) ? left - hold.remaining : left, stock);
-}
-
-function snapshot(order, pool, now) {
-  const remaining = order && unexpired(order.deadline, now) ? order.remaining : 0;
-  const history = (order?.history ?? []).map(award => {
-    if (award.kind === 'gift' && award.status === 'won' && now >= award.expiresAt) {
-      return { ...award, status: 'expired' };
-    }
-    return award;
-  });
-  const rule = storedRule(order);
-  // Both exclusion lists are disjoint. Once a group needs every eligible unit,
-  // other groups can only draw prizes that this group cannot receive.
-  let stock = pool.stock;
-  for (const other of shippingRules) {
-    if (other !== rule && freeEligibleUnits(pool, now, other) === 0) {
-      stock = stock.map((n, i) => other.excludes(catalog[i]) ? n : 0);
-    }
-  }
+function describePool(pool, rule) {
   return {
-    allocated: order?.allocated ?? 0, remaining, history,
-    deadline: order?.deadline ?? null, prizes: weightedPrizes(stock, rule),
+    free: capacity(pool), reserved: pool.reserved, closed: pool.closed, paused: pool.paused,
+    prizes: weightedPrizes(pool, rule),
   };
 }
 
-export function state(storage, orderId, now = Date.now()) {
-  return snapshot(storage.get(orderKey(orderId)), inventory(storage), now);
+export function poolState(storage, country = 'DE') {
+  return describePool(inventory(storage), ruleFor(countryCode(country)));
 }
 
-// The caller wraps mutations in a Durable Object SQLite transactionSync.
-export function reserve(storage, orderId, attempts, {fixture = false, now = Date.now(), deadline = null, shippingCountry} = {}) {
-  if (!Number.isSafeInteger(attempts) || attempts < 0) throw Error('Invalid attempts');
-  if (!Number.isSafeInteger(now) || (deadline !== null && !Number.isSafeInteger(deadline))) throw Error('Invalid time');
-  const pool = inventory(storage);
-  const previous = storage.get(orderKey(orderId));
-  const country = shippingCountry?.trim().toUpperCase();
-  const rule = country ? shippingRules.find(r => r.countries.includes(country)) : storedRule(previous);
-  if (previous && (rule === storedRule(previous) || !unexpired(previous.deadline, now))) {
-    return snapshot(previous, pool, now);
-  }
-  // Replace a changed destination's hold, preserving its deadline and already spent attempts.
-  pool.holds = pool.holds.filter(hold => hold.orderId !== orderId && unexpired(hold.deadline, now));
-  const stockLeft = pool.stock.reduce((sum, n) => sum + n, 0);
-  const reserved = pool.holds.reduce((sum, hold) => sum + hold.remaining, 0);
-  const capacity = rule ? Math.min(stockLeft - reserved, freeEligibleUnits(pool, now, rule)) : stockLeft - reserved;
-  const expires = previous ? previous.deadline : deadline;
-  const remaining = unexpired(expires, now) ? Math.min(previous?.remaining ?? attempts, capacity) : 0;
-  const demo = !previous && !rule && fixture === true && remaining >= 2 && !pool.fixtureAssigned;
-  const history = previous?.history ?? [];
-  const shippingRule = rule?.id ?? null;
-  const order = {allocated: history.length + remaining, remaining, deadline: expires, fixture: demo, shippingRule, history};
-  if (remaining) pool.holds.push({orderId, remaining, deadline: expires, shippingRule});
-  if (demo) pool.fixtureAssigned = true;
+function snapshot(order, pool) {
+  const history = order?.history ?? [];
+  const remaining = order?.remaining ?? 0;
+  return {
+    allocated: history.length + remaining, remaining, history,
+    deadline: order?.deadline ?? null, shippingCountry: order?.shippingCountry ?? null,
+    pending: !!order && !order.shippingCountry && !order.cancelled,
+    conflict: order?.conflict ?? false, cancelled: order?.cancelled ?? false,
+    prizes: weightedPrizes(pool, ruleFor(order?.shippingCountry)),
+  };
+}
+
+export function state(storage, orderId) {
+  return snapshot(storage.get(orderKey(orderId)), inventory(storage));
+}
+
+// All mutations run inside the caller's Durable Object SQLite transactionSync.
+// The scheduler owns the manual/auto boundary. A deadline never frees a hold.
+function save(storage, orderId, order, pool) {
   storage.put(inventoryKey, pool);
   storage.put(orderKey(orderId), order);
-  return snapshot(order, pool, now);
+  return snapshot(order, pool);
 }
 
-function selectPrize(prizes, order) {
-  if (order.fixture && order.history.length < 2) {
-    const preset = prizes[order.history.length === 0 ? 2 : 11];
-    if (preset.chance > 0) return preset;
+function hold(pool, order, amount, ruleId = order.ruleId) {
+  if (pool.reserved < order.remaining || (order.ruleId && pool.byRule[order.ruleId] < order.remaining)) {
+    fail('INCONSISTENT_HOLD');
   }
+  pool.reserved += amount - order.remaining;
+  if (order.ruleId) pool.byRule[order.ruleId] -= order.remaining;
+  if (ruleId) pool.byRule[ruleId] += amount;
+  order.remaining = amount;
+  order.ruleId = ruleId;
+}
+
+function refreshAddress(pool, order, country) {
+  order.shippingCountry = country;
+  if (!country) return;
+  const rule = ruleFor(country);
+  const nextRule = rule?.id ?? null;
+  const incompatible = rule && order.history.some(award => !award.released && rule.excludes(catalog[award.sector]));
+  // While an address is disputed the old reservation still protects its units.
+  const lacksStock = rule && nextRule !== order.ruleId && capacity(pool, rule) < order.remaining;
+  order.conflict = Boolean(incompatible || lacksStock);
+  if (!order.conflict) hold(pool, order, order.remaining, nextRule);
+}
+
+function validateAttempts(attempts) {
+  if (!Number.isSafeInteger(attempts) || attempts < 0) fail('INVALID_ATTEMPTS');
+}
+
+export function reserve(storage, orderId, attempts, {now = Date.now(), deadline = null, shippingCountry} = {}) {
+  validateAttempts(attempts);
+  if (!Number.isSafeInteger(now) || (deadline !== null && !Number.isSafeInteger(deadline))) fail('INVALID_TIME');
+  const pool = inventory(storage);
+  const previous = storage.get(orderKey(orderId));
+  const country = countryCode(shippingCountry);
+  if (previous && (previous.cancelled || (previous.shippingCountry === country && !previous.conflict))) {
+    return snapshot(previous, pool);
+  }
+  const order = previous ?? {
+    deadline, remaining: 0, history: [], ruleId: null, conflict: false, cancelled: false,
+    pendingAttempts: pool.closed || pool.paused ? 0 : attempts,
+  };
+  refreshAddress(pool, order, country);
+  if (country && order.pendingAttempts !== null) {
+    // An order is allocated once, including partial and zero allocations.
+    const rule = ruleFor(country);
+    const available = pool.closed || pool.paused ? 0 : Math.min(capacity(pool), capacity(pool, rule));
+    hold(pool, order, Math.min(order.pendingAttempts, available));
+    order.pendingAttempts = null;
+    if (pool.reserved + pool.won.reduce((sum, n) => sum + n, 0) === totalUnits) pool.closed = true;
+  }
+  return save(storage, orderId, order, pool);
+}
+
+function selectPrize(prizes) {
   let point = crypto.getRandomValues(new Uint32Array(1))[0] / 2**32 * 100;
   for (const p of prizes) {
     if (point < p.chance) return p;
     point -= p.chance;
   }
-  throw Error('Reserved draw has no available prize');
+  fail('NO_AVAILABLE_PRIZE');
 }
 
-export function spin(storage, orderId, requestId, now = Date.now()) {
-  if (typeof requestId !== 'string' || !requestId || requestId.length > 128) throw Error('Invalid request ID');
+export function spin(storage, orderId, requestId, now = Date.now(), mode = 'manual') {
+  if (typeof requestId !== 'string' || !requestId || requestId.length > 128) fail('INVALID_REQUEST_ID');
+  if (!Number.isSafeInteger(now) || !Number.isSafeInteger(now + cardValidity)) fail('INVALID_TIME');
+  if (mode !== 'manual' && mode !== 'auto') fail('INVALID_MODE');
   const pool = inventory(storage);
   const order = storage.get(orderKey(orderId));
-  const current = snapshot(order, pool, now);
-  if (current.history.some(a => a.id === requestId)) return current;
-  if (!current.remaining) return { ...current, exhausted: true };
+  const current = snapshot(order, pool);
+  if (current.history.some(a => a.id === requestId) || current.pending || current.conflict) return current;
+  if (!current.remaining) return {...current, exhausted: true};
 
-  const prize = selectPrize(current.prizes, order);
-  const variant = prize.skus.length ? (prize.limit - prize.remaining) % prize.skus.length : 0;
-  const award = {
+  const prize = selectPrize(current.prizes);
+  const variant = pool.variants[prize.sector]?.shift() ?? 0;
+  order.history.push({
     id: requestId, prizeId: prize.id, sector: prize.sector, kind: prize.kind, label: prize.label,
     sku: prize.skus[variant] ?? null, variantLabel: prize.variants[variant] ?? null,
-    amount: prize.amount, status: 'won', createdAt: now,
-    expiresAt: prize.kind === 'gift' ? now + giftValidity : null,
-  };
-  const hold = pool.holds.find(entry => entry.orderId === orderId);
-  if (!hold || hold.remaining !== order.remaining) throw Error('Inconsistent reservation');
+    amount: prize.amount, status: 'won', createdAt: now, mode,
+    expiresAt: prize.kind === 'card' ? now + cardValidity : null,
+  });
   pool.stock[prize.sector]--;
-  hold.remaining--;
-  if (!hold.remaining) pool.holds = pool.holds.filter(entry => entry.orderId !== orderId);
-  order.remaining--;
-  order.history.push(award);
+  pool.won[prize.sector]++;
+  pool.drawn[prize.sector]++;
+  hold(pool, order, order.remaining - 1);
+  return save(storage, orderId, order, pool);
+}
+
+// A refund can shrink unspent entitlement, never grow it or rewrite wins.
+export function reduce(storage, orderId, attempts, cancelled = false) {
+  validateAttempts(attempts);
+  if (typeof cancelled !== 'boolean') fail('INVALID_CANCELLATION');
+  const pool = inventory(storage);
+  const order = storage.get(orderKey(orderId));
+  if (!order || order.cancelled) return snapshot(order, pool);
+  const target = cancelled ? 0 : Math.max(0, attempts - order.history.length);
+  hold(pool, order, Math.min(order.remaining, target));
+  if (order.pendingAttempts !== null) order.pendingAttempts = Math.min(order.pendingAttempts, target);
+  order.cancelled = cancelled;
+  if (cancelled) order.conflict = false;
+  else if (order.conflict) refreshAddress(pool, order, order.shippingCountry);
+  return save(storage, orderId, order, pool);
+}
+
+// The caller must first verify that the item is free in Shopify. No optimistic
+// release on cancellation, timeouts or ambiguous provider responses.
+export function releaseAward(storage, orderId, awardId) {
+  const order = storage.get(orderKey(orderId));
+  const award = order?.history.find(a => a.id === awardId);
+  if (!award) fail('AWARD_NOT_FOUND');
+  if (award.released) return award;
+  const safe = award.kind === 'card'
+    ? ['revoked', 'absent', 'cancelled'].includes(award.status)
+    : ['won', 'cancelled'].includes(award.status);
+  if (!order.cancelled || !safe) fail('RELEASE_UNCONFIRMED');
+  const pool = inventory(storage);
+  const i = award.sector;
+  if (pool.won[i] <= 0) fail('STOCK_LIMIT');
+  pool.variants[i]?.push(catalog[i].skus.indexOf(award.sku));
+  pool.stock[i]++;
+  pool.won[i]--;
+  award.released = true;
+  if (award.status !== 'revoked') award.status = 'cancelled';
+  save(storage, orderId, order, pool);
+  return award;
+}
+
+export function configure(storage, change) {
+  if (!change || typeof change !== 'object' || Array.isArray(change)) fail('INVALID_CONFIG');
+  // Validate a copy so a rejected edit cannot leak through an in-memory KV adapter.
+  const pool = structuredClone(inventory(storage));
+  if ('paused' in change) {
+    if (typeof change.paused !== 'boolean' || Object.keys(change).length !== 1) fail('INVALID_CONFIG');
+    if (!change.paused && pool.closed) fail('CAMPAIGN_CLOSED');
+    pool.paused = change.paused;
+  } else {
+    const {sector, remaining, disabled} = change;
+    if (!Number.isInteger(sector) || !catalog[sector] || (remaining === undefined && disabled === undefined)
+      || Object.keys(change).some(key => !['sector', 'remaining', 'disabled'].includes(key))) fail('INVALID_CONFIG');
+    if (remaining !== undefined) {
+      if (!Number.isInteger(remaining) || remaining < 0) fail('INVALID_STOCK');
+      if (remaining + pool.won[sector] > limits[sector]) fail('STOCK_LIMIT');
+      pool.stock[sector] = remaining;
+    }
+    if (disabled !== undefined) {
+      if (typeof disabled !== 'boolean') fail('INVALID_CONFIG');
+      pool.disabled[sector] = disabled;
+    }
+    if (capacity(pool) < 0) fail('RESERVED_STOCK');
+    if (shippingRules.some(rule => capacity(pool, rule) < 0)) fail('COUNTRY_RESERVE');
+  }
   storage.put(inventoryKey, pool);
-  storage.put(orderKey(orderId), order);
-  return snapshot(order, pool, now);
+  return describePool(pool);
 }
 
 // Fulfillment may attach status, provider IDs and delivery details. Preserve the original draw.
 const immutableAwardFields = new Set([
-  'id', 'prizeId', 'sector', 'kind', 'label', 'sku', 'variantLabel', 'amount', 'createdAt', 'expiresAt',
+  'id', 'prizeId', 'sector', 'kind', 'label', 'sku', 'variantLabel', 'amount', 'createdAt', 'expiresAt', 'mode', 'released',
 ]);
 export function updateAward(storage, orderId, awardId, patch) {
   const order = storage.get(orderKey(orderId));
   const award = order?.history.find(a => a.id === awardId);
   if (!award) return null;
-  for (const [key, value] of Object.entries(patch)) {
-    if (immutableAwardFields.has(key)) throw Error('Immutable award field: ' + key);
-    if (['__proto__', 'constructor', 'prototype'].includes(key)) throw Error('Invalid award field');
-    award[key] = value;
+  for (const key of Object.keys(patch)) {
+    if (immutableAwardFields.has(key) || ['__proto__', 'constructor', 'prototype'].includes(key)) fail('INVALID_AWARD_FIELD');
   }
+  // Late fulfillment responses must not revive returned units or a redeemed code.
+  if (Object.hasOwn(patch, 'status') && (award.released || award.status === 'redeemed') && patch.status !== award.status) {
+    fail('AWARD_FINAL');
+  }
+  if (Object.hasOwn(patch, 'code') && award.code && patch.code !== award.code) fail('INVALID_AWARD_FIELD');
+  Object.assign(award, patch);
   storage.put(orderKey(orderId), order);
   return award;
 }

@@ -1,3 +1,5 @@
+> Архив прежнего прототипа. Для тестирования новой акции используйте [руководство winter-v4](../docs/imen-wheel-operations.ru.md). В действующем Worker изменены порог, сроки, выдача и способ проверки.
+
 # IMÉN Wheel in the Direct Beauty development store
 
 The Shopify checkout extension and the dedicated Cloudflare Worker implement the December 2026 campaign for paid EUR test orders on `direct-beauty-ol3u8zii.myshopify.com`. The extension has two targets, Thank you and Order status. Both use a buyer-activated Shopify modal and the same server-side order history.
