@@ -40,7 +40,7 @@ test('Gmail replaces both Flow and transactional transport, only opted-in remind
   for(const m of messages)assert.ok(m.includes('To: '+to));
 });
 
-test('holiday artwork is displayed in the HTML without any image attachments', async()=>{
+test('each localized letter opens with one holiday banner and has no separate logo or attachment', async()=>{
   const {mailContent}=await import('../worker/mail.mjs');
   const url='https://example.test/order?key=abc&b=2';
   const history=[{id:'1',kind:'card',sector:11,mode:'manual',status:'issued',code:'IMEN-TEST',expiresAt:Date.now()+90000},
@@ -49,8 +49,11 @@ test('holiday artwork is displayed in the HTML without any image attachments', a
     for(const message of [reminderContent(2,url,lang,from),mailContent({history},'1',url,lang),mailContent({history},null,url,lang)]){
       const raw=Buffer.from(mime(from,to,message),'base64url').toString();
       const images = [...message.html.matchAll(/<img [^>]*src="([^"]+)"/g)].map(m=>new URL(m[1]));
-      assert.equal(images.length,2);
-      assert.deepEqual(images.map(u=>u.pathname),['/mail/v1/wordmark.png','/mail/v1/'+message.art+'.jpg']);
+      assert.equal(images.length,1);
+      assert.equal(images[0].pathname,'/mail/v1/'+message.art+'.jpg');
+      assert.ok(message.html.indexOf('<img ') < message.html.indexOf('<h1 '));
+      assert.match(message.html,/<img class="banner" alt="IMÉN · [^"]+"/);
+      assert.doesNotMatch(message.html,/wordmark|class="brand"/);
       assert.ok(images.every(u=>u.protocol==='https:' && !u.search && !u.hash));
       assert.ok(message.html.includes('key=abc&amp;b=2'));
       assert.doesNotMatch(raw,/Content-ID:|Content-Disposition:|Content-Type: image\/|multipart\/related/i);
@@ -86,7 +89,7 @@ test('public mail artwork serves only the four approved images without customer 
   }
 });
 
-test('Christmas copy, original Imén Nails mark, rounded layout and clean reminder body',async()=>{
+test('Christmas copy, rounded layout and readable content with images disabled',async()=>{
   const {mailContent}=await import('../worker/mail.mjs');
   const url='https://example.test/orders/1';
   const oldCopy=/Новогод|Нового года|Если не успеете|If you miss a turn|Übrige Drehungen|Nous jouerons|Si te quedan giros|אם יישארו סיבובים|mailto:|Отписаться|Unsubscribe/i;
@@ -100,7 +103,9 @@ test('Christmas copy, original Imén Nails mark, rounded layout and clean remind
         assert.ok(part.includes(name));
         assert.doesNotMatch(part,oldCopy);
       }
-      assert.match(message.html,/\/mail\/v1\/wordmark\.png/);
+      const withoutArtwork=message.html.replace(/<img[^>]*>/g,'');
+      assert.ok(withoutArtwork.includes(url));
+      if (message.art!=='wheel') assert.ok(withoutArtwork.includes('TEST'));
       assert.match(message.html,/border-radius:34px/);
       assert.match(message.html,/border-radius:40px/);
       const raw=Buffer.from(mime(from,to,message),'base64url').toString();

@@ -23,6 +23,7 @@ export function letter({kind,lang,subject,cta,url,lines,items=[],rules}) {
   const align = dir==='rtl'?'right':'left';
   const signature = words.slice(7,9);
   const preheader = kind==='wheel' ? lines[0] : kind==='card' ? items[0].name : intro;
+  const bannerLabel = kind==='gift' ? title : preheader;
   const row = (content,style='')=>`<tr><td style="${style}">${content}</td></tr>`;
   const list = items.map(({name,status,code,expiry})=>{
     if (code) return row(`<table ${table} bgcolor="#e9f5ee" style="border-radius:24px;color:${dark}">
@@ -39,15 +40,14 @@ export function letter({kind,lang,subject,cta,url,lines,items=[],rules}) {
     : list;
   const text=[words[0],title,intro,...lines,cta,url,...signature].join('\n\n');
   const html=`<!doctype html><html lang="${lang}" dir="${dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <style>@media(max-width:480px){.pad{padding:22px 16px!important}.headline{font-size:29px!important}.outer{padding:10px 7px!important}.brand{width:82px!important}.art{padding:0 10px!important}.banner{border-radius:19px!important}.panel{border-radius:26px!important}.voucher{font-size:13px}}@media(max-width:360px){.voucher{max-width:21ch;font-size:15px}}</style></head>
+  <style>@media(max-width:480px){.pad{padding:22px 16px!important}.headline{font-size:29px!important}.outer{padding:10px 7px!important}.art{padding:10px 10px 0!important}.banner{border-radius:19px!important}.panel{border-radius:26px!important}.voucher{font-size:13px}}@media(max-width:360px){.voucher{max-width:21ch;font-size:15px}}</style></head>
   <body style="margin:0;background:#eef1ee;color:${dark};font-family:Arial,sans-serif">
   <div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${esc(preheader)}</div>
   <table ${table} bgcolor="#eef1ee"><tr><td align="center" class="outer" style="padding:24px 10px">
   <!--[if mso]><table width="600" align="center"><tr><td><![endif]-->
   <table ${table} bgcolor="#ffffff" class="panel" style="border-radius:34px;overflow:hidden;width:100%;max-width:600px;font-family:Arial,sans-serif;color:${dark};table-layout:fixed">
-  ${row('<img class="brand" src="'+mailImage('wordmark')+'" width="96" alt="IMÉN Nails" style="display:block;margin:0 auto;width:96px;height:auto;border:0">','padding:19px 0 16px;text-align:center')}
-  <tr><td class="art" style="padding:0 16px">
-    <img class="banner" alt="" src="${mailImage(kind)}" width="568" style="display:block;border:0;border-radius:24px;width:100%;height:auto;max-width:568px">
+  <tr><td class="art" align="center" style="padding:16px 16px 0">
+    <img class="banner" alt="IMÉN · ${esc(bannerLabel)}" src="${mailImage(kind)}" width="568" style="display:block;border:0;border-radius:24px;width:100%;height:auto;max-width:568px;background-color:#10372c;color:#fff;font:bold 15px/32px Arial,sans-serif;text-align:center">
   </td></tr>
   <tr><td class="pad" dir="${dir}" align="${align}" style="padding:25px 7% 30px">
   <table ${table} style="table-layout:fixed;color:${dark};font:16px/25px Arial,sans-serif;text-align:${align}">

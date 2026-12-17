@@ -2,7 +2,7 @@
 import {writeFileSync} from 'node:fs';
 import {reminderContent} from '../worker/gmail.mjs';
 import {mailContent} from '../worker/mail.mjs';
-import art from '../notifications/holiday.json' with {type:'json'};
+import artwork from '../notifications/holiday.json' with {type:'json'};
 import {mailImage} from '../shared/public-assets.mjs';
 
 const now=Date.parse('2026-12-20T14:00:00Z');
@@ -16,6 +16,8 @@ const samples={};
 for(const lang of ['ru','en','de','fr','es','he']){
   samples[lang]=[reminderContent(2,url,lang,'demo@example.test'),mailContent({history},'1',url,lang,now),mailContent({history},null,url,lang,now)];
 }
+const {wheel,card,gift}=artwork;
+const art={wheel,card,gift};
 const images=Object.fromEntries(Object.keys(art).map(name=>[name,mailImage(name)]));
 const data=JSON.stringify({samples,art,images}).replaceAll('<','\\u003c');
 const page=`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -33,13 +35,13 @@ h1{font-size:16px;margin:20px 12px 0;text-align:center}p{text-align:center;font-
 iframe{border:none;width:100%;display:block}
 @media(max-width:550px){header{gap:10px}nav{font-size:13px;gap:5px}nav button{padding:8px}}
 </style>
-<header><img src="data:image/png;base64,${art.wordmark}" alt="Imén Nails" width="74" style="filter:invert(1);mix-blend-mode:screen"><nav><button>Напоминание</button><button>Промокод</button><button>Итоги</button></nav>
+<header><strong>IMÉN</strong><nav><button>Напоминание</button><button>Промокод</button><button>Итоги</button></nav>
 <select aria-label="Язык"><option value="ru">Русский</option><option value="en">English</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="es">Español</option><option value="he">עברית</option></select></header>
-<div class="bar"><button>Компьютер</button><button>Телефон</button></div>
+<div class="bar"><button>Компьютер</button><button>Телефон</button><label><input id="hide" type="checkbox"> Без картинок</label></div>
 <main><h1></h1><p>Предпросмотр · Пример заказа · Ссылки отключены</p><iframe title="Письмо"></iframe></main>
 <script>
 const {samples,art,images}=${data};
-let id=0;
+let id=1;
 const q=s=>document.querySelector(s),frame=q('iframe');
 function size(){frame.style.height=frame.contentDocument.body.offsetHeight+15+'px'}
 function show(){
@@ -47,10 +49,11 @@ const msg=samples[q('select').value][id];
 q('h1').textContent=msg.subject;
 document.querySelectorAll('nav button').forEach((b,i)=>{b.classList.toggle('on',i===id);b.onclick=()=>{id=i;show()}});
 frame.onload=()=>{frame.contentDocument.addEventListener('click',e=>e.preventDefault());size()};
-frame.srcdoc=msg.html.replace(images.wordmark,'data:image/png;base64,'+art.wordmark)
-  .replace(images[msg.art],'data:image/jpeg;base64,'+art[msg.art]);
+frame.srcdoc=q('#hide').checked
+  ? msg.html.replace(/<img [^>]+>/g,'')
+  : msg.html.replace(images[msg.art],'data:image/jpeg;base64,'+art[msg.art]);
 }
 document.querySelectorAll('.bar button').forEach((b,i)=>{b.classList.toggle('on',!i);b.onclick=()=>{q('.bar .on').classList.remove('on');b.classList.add('on');q('main').classList.toggle('mobile',!!i);requestAnimationFrame(size)}});
-q('select').onchange=show;window.onresize=size;show();
+q('select').onchange=show;q('#hide').onchange=show;window.onresize=size;show();
 </script></html>`;
 writeFileSync(process.argv[2] || 'imen-mail-preview.html',page);
