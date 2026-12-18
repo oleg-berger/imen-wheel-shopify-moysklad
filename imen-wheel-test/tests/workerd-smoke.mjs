@@ -26,7 +26,7 @@ const mf = new Miniflare(convertV4MiniflareOptions({
   outboundService:async request=>{
     assert.equal(new URL(request.url).host,shop);
     const {query,variables} = await request.json();
-    if (query.includes('query WheelOrder(') || query.includes('query WheelContact(')) return Response.json({data:{order:data.order,shop:data.shop}});
+    if (/query Wheel(Order|Contact|ReminderContact)\(/.test(query)) return Response.json({data:{order:data.order,shop:data.shop}});
     if (query===operations.variants) data.variants[1].sku = variables.query.match(/sku:"(\d+)"/)[1];
     return Response.json({data:await args.admin(query,variables)});
   },

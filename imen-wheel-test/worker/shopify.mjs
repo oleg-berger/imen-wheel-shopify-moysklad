@@ -13,6 +13,12 @@ export const orderQuery = `query WheelOrder($id:ID!) {
 export const contactQuery = `query WheelContact($id:ID!) {
   order(id:$id) {
     id email statusPageUrl cancelledAt displayFinancialStatus
+  }
+}`;
+// Only marketing reminders need the customer's subscription and matching address.
+export const reminderQuery = `query WheelReminderContact($id:ID!) {
+  order(id:$id) {
+    id email statusPageUrl cancelledAt displayFinancialStatus
     customer { defaultEmailAddress { emailAddress marketingState } }
   }
 }`;

@@ -1,5 +1,5 @@
 import {Engine, completeAward, ref, present} from './engine.mjs';
-import {orderQuery,contactQuery,fault,paid,checkShop,Shopify} from './shopify.mjs';
+import {orderQuery,contactQuery,reminderQuery,fault,paid,checkShop,Shopify} from './shopify.mjs';
 import {customerOwnsOrder} from './checkout-context.mjs';
 import {updateAward,releaseAward} from './campaign.mjs';
 import {deliverGift,issueCard,revokeCard} from './rewards.mjs';
@@ -162,7 +162,7 @@ export class Runner {
     }
     if (type === 'delivery') return this.deliver(job,order,snapshot);
     if (type === 'reminder' && (!snapshot.remaining || Date.now() >= meta.dueAt)) return 'skipped';
-    const {order:contact} = await admin(contactQuery,{id});
+    const {order:contact} = await admin(type === 'reminder' ? reminderQuery : contactQuery,{id});
     if (contact?.id !== id || !paid(contact) || !contact.email) return 'skipped';
     if (type === 'reminder') {
       if (!optedIn(contact)) return 'skipped';

@@ -4,7 +4,7 @@ import {registerHooks} from 'node:module';
 import {shopify} from './winter-shopify.mjs';
 import {operations} from '../../worker/rewards.mjs';
 import {flowQueries} from '../../worker/mail.mjs';
-import {contactQuery,orderQuery} from '../../worker/shopify.mjs';
+import {contactQuery,reminderQuery,orderQuery} from '../../worker/shopify.mjs';
 
 const hooks = registerHooks({resolve(name,context,next) {
   if (name !== 'cloudflare:workers') return next(name,context);
@@ -90,7 +90,7 @@ export function fixture(t,{production=false,now=start}={}) {
         codes.get(variables.discount?.code) || variables.id;
       const record = shops.get(id) ?? (shops.size === 1 && [...shops.values()][0]);
       assert.ok(record,'fixture does not recognize operation '+query.slice(0,32));
-      if (query === orderQuery || query === contactQuery) return structuredClone({shop:record.data.shop,order:record.data.order});
+      if ([orderQuery,contactQuery,reminderQuery].includes(query)) return structuredClone({shop:record.data.shop,order:record.data.order});
       if (query === operations.existingCode) codes.set(variables.code,id);
       const result = await record.args.admin(query,variables);
       if (query === operations.begin) {

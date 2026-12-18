@@ -1,5 +1,6 @@
 import {accessIdentity,mailbox} from './dashboard/access.mjs';
 import {renderDashboard} from './dashboard/page.mjs';
+import {failedMail,checkMailAccess} from './dashboard/mail-check.mjs';
 
 const denied = {error:'forbidden',status:403};
 const invalid = {error:'invalid',status:400};
@@ -60,6 +61,10 @@ export async function handleDashboard(request,env,campaign) {
     const data = await campaign.dashboard(identity,action);
     if (data?.error) return json({error:data.error},data.status || 409);
     if (!page) return json(data);
+    if (url.searchParams.get('view')==='errors' && url.searchParams.get('check')==='mail') {
+      const job = failedMail(data);
+      if (job) data.mailChecks = await checkMailAccess(env,job);
+    }
     const nonce = crypto.randomUUID();
     return new Response(renderDashboard(data,url.searchParams,nonce),{headers:{
       ...headers,

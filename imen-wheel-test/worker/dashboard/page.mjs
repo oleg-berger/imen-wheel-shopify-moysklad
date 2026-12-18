@@ -1,5 +1,6 @@
 import {styles} from './styles.mjs';
 import {client} from './client.mjs';
+import {failedMail} from './mail-check.mjs';
 
 const tabs = {
   overview:['Обзор','M3 3h7v9H3zM14 3h7v5h-7zM3 16h7v5H3zM14 12h7v9h-7z'],
@@ -216,7 +217,11 @@ function problemsTable(d) {
           '. Сохранённый выигрыш не изменится.',{type:'retry',jobId:j.id}) : '—']:[])];
     }),message);
   }
-  return `<section>${title('Требуют внимания · '+d.issues.length)}
+  const mail = failedMail(d);
+  const check = mail ? `<section>${title('Доступ Shopify для писем · '+d.name(mail.orderId),
+    link('errors&amp;check=mail','Проверить без отправки'))}
+    ${(d.mailChecks || []).map(([field,result])=>`<p>${esc(field)} — ${esc(result)}</p>`).join('')}</section>` : '';
+  return `${check}<section>${title('Требуют внимания · '+d.issues.length)}
     ${list(d.issues,'Открытых ошибок нет')}</section>
     <section>${title('История устранённых ошибок')}${list(log,'История пока пуста')}</section>`;
 }

@@ -97,6 +97,31 @@ test('Access verifies real RS256 signatures and selects the correct published ke
   assert.deepEqual(fetched,[issuer+'/cdn-cgi/access/certs']);
 });
 
+test('mail checks use a failed job, return safe field names only and never retry',async t=>{
+  const app=fixture();
+  const path='/dashboard?view=errors&check=mail';
+  const mock=t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if (url===issuer+'/cdn-cgi/access/certs') return Response.json({keys:[jwk(keys.publicKey,'test')]});
+    if (url.endsWith('/oauth/access_token')) return Response.json({access_token:'mock',expires_in:3600});
+    assert.equal(url,'https://shop.example.test/admin/api/2026-10/graphql.json');
+    const {query,variables}=JSON.parse(options.body);
+    assert.equal(variables.id,orderId);
+    assert.match(query,/^query /);
+    if (query.includes('statusPageUrl')) return Response.json({errors:[
+      {extensions:{code:'ACCESS_DENIED'},message:'SECRET',path:['order','statusPageUrl']}]});
+    return Response.json({data:{order:{id:orderId,email:'buyer@example.test'}}});
+  });
+  await app.request(path);
+  app.data.jobs.push({type:'reminder',orderId,status:'failed',error:'SHOPIFY_ACCESS',events:[]});
+  await app.request(path,staff);
+  assert.equal(mock.mock.calls.filter(c=>c.arguments[0].includes('shop.example.test')).length,0);
+  const html=await (await app.request(path)).text();
+  assert.match(html,/statusPageUrl.*отказано/);
+  assert.match(html,/order.email.*доступно/);
+  assert.doesNotMatch(html,/buyer@|SECRET/);
+  assert.deepEqual(app.writes,[]);
+});
+
 test('unsigned headers, forged signatures and wrong claims cannot reach a campaign',async()=>{
   const app=fixture();
   const bogus=['','bad','not.a.jwt','...','{}.{}.',token+'.',token.slice(0,-6)+'AAAAAA',jwt({},{},other.privateKey),
