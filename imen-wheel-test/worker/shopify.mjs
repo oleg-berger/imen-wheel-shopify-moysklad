@@ -10,18 +10,37 @@ export const orderQuery = `query WheelOrder($id:ID!) {
     discountCodes
   }
 }`;
-export const contactQuery = `query WheelContact($id:ID!) {
+// The live store uses Shopify customer accounts. Its app can read the order
+// email, but not the token-bearing statusPageUrl. Keep the DEV link unchanged.
+const mailQuery = (reminder,dev) => `query Wheel${reminder?'Reminder':''}Contact($id:ID!) {
+  ${dev?'':'shop { id myshopifyDomain }'}
   order(id:$id) {
-    id email statusPageUrl cancelledAt displayFinancialStatus
+    id email cancelledAt displayFinancialStatus ${dev?'statusPageUrl':''}
+    ${reminder?'customer { defaultEmailAddress { emailAddress marketingState } }':''}
   }
 }`;
-// Only marketing reminders need the customer's subscription and matching address.
-export const reminderQuery = `query WheelReminderContact($id:ID!) {
-  order(id:$id) {
-    id email statusPageUrl cancelledAt displayFinancialStatus
-    customer { defaultEmailAddress { emailAddress marketingState } }
+export const contactQuery = mailQuery(false,false);
+export const reminderQuery = mailQuery(true,false);
+export const devContactQuery = mailQuery(false,true);
+export const devReminderQuery = mailQuery(true,true);
+
+export async function mailContact(admin,env,id,reminder) {
+  const dev = env.ENVIRONMENT === 'dev';
+  const query = dev ? (reminder ? devReminderQuery : devContactQuery) :
+    (reminder ? reminderQuery : contactQuery);
+  const {shop,order} = await admin(query,{id});
+  if (!order) return null;
+  if (order.id !== id) throw fault('ORDER_MISMATCH');
+  if (dev) return order;
+  if (env.ENVIRONMENT !== 'production' || shop?.myshopifyDomain !== env.SHOP_DOMAIN) {
+    throw fault('SHOP_MISMATCH');
   }
-}`;
+  const shopId = /^gid:\/\/shopify\/Shop\/([1-9]\d*)$/.exec(shop.id)?.[1];
+  const orderId = /^gid:\/\/shopify\/Order\/([1-9]\d*)$/.exec(id)?.[1];
+  if (!shopId || !orderId) throw fault('INVALID_ORDER_LINK');
+  // This URL confers no access. Shopify authenticates the buyer on its own domain.
+  return {...order,statusPageUrl:`https://shopify.com/${shopId}/account/orders/${orderId}`};
+}
 
 export function fault(code) {
   return Object.assign(new Error(code), {code});

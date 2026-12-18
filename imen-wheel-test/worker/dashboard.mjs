@@ -63,7 +63,7 @@ export async function handleDashboard(request,env,campaign) {
     if (!page) return json(data);
     if (url.searchParams.get('view')==='errors' && url.searchParams.get('check')==='mail') {
       const job = failedMail(data);
-      if (job) data.mailChecks = await checkMailAccess(env,job);
+      if (job) data.mailChecks = await checkMailAccess(env,job,data.orders.find(o=>o.orderId===job.orderId));
     }
     const nonce = crypto.randomUUID();
     return new Response(renderDashboard(data,url.searchParams,nonce),{headers:{

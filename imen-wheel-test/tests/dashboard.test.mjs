@@ -98,7 +98,7 @@ test('Access verifies real RS256 signatures and selects the correct published ke
 });
 
 test('mail checks use a failed job, return safe field names only and never retry',async t=>{
-  const app=fixture();
+  const app=fixture({ENVIRONMENT:'production'});
   const path='/dashboard?view=errors&check=mail';
   const mock=t.mock.method(globalThis,'fetch',async (url,options)=>{
     if (url===issuer+'/cdn-cgi/access/certs') return Response.json({keys:[jwk(keys.publicKey,'test')]});
@@ -107,17 +107,19 @@ test('mail checks use a failed job, return safe field names only and never retry
     const {query,variables}=JSON.parse(options.body);
     assert.equal(variables.id,orderId);
     assert.match(query,/^query /);
-    if (query.includes('statusPageUrl')) return Response.json({errors:[
-      {extensions:{code:'ACCESS_DENIED'},message:'SECRET',path:['order','statusPageUrl']}]});
-    return Response.json({data:{order:{id:orderId,email:'buyer@example.test'}}});
+    assert.doesNotMatch(query,/statusPageUrl/);
+    if (query.includes('marketingState')) return Response.json({errors:[
+      {extensions:{code:'ACCESS_DENIED'},message:'SECRET',path:['order','customer']}]});
+    return Response.json({data:{shop:{id:'gid://shopify/Shop/1',myshopifyDomain:env.SHOP_DOMAIN},
+      order:{id:orderId,email:'buyer@example.test',displayFinancialStatus:'PAID'}}});
   });
   await app.request(path);
   app.data.jobs.push({type:'reminder',orderId,status:'failed',error:'SHOPIFY_ACCESS',events:[]});
   await app.request(path,staff);
   assert.equal(mock.mock.calls.filter(c=>c.arguments[0].includes('shop.example.test')).length,0);
   const html=await (await app.request(path)).text();
-  assert.match(html,/statusPageUrl.*отказано/);
-  assert.match(html,/order.email.*доступно/);
+  assert.match(html,/Напоминание — отказано/);
+  assert.match(html,/Промокод и итоги — доступно/);
   assert.doesNotMatch(html,/buyer@|SECRET/);
   assert.deepEqual(app.writes,[]);
 });

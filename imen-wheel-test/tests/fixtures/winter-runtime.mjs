@@ -4,7 +4,7 @@ import {registerHooks} from 'node:module';
 import {shopify} from './winter-shopify.mjs';
 import {operations} from '../../worker/rewards.mjs';
 import {flowQueries} from '../../worker/mail.mjs';
-import {contactQuery,reminderQuery,orderQuery} from '../../worker/shopify.mjs';
+import {contactQuery,reminderQuery,devContactQuery,devReminderQuery,orderQuery} from '../../worker/shopify.mjs';
 
 const hooks = registerHooks({resolve(name,context,next) {
   if (name !== 'cloudflare:workers') return next(name,context);
@@ -60,12 +60,13 @@ export function fixture(t,{production=false,now=start}={}) {
     const record = shopify(id);
     const {data} = record;
     data.shop.ianaTimezone = 'Europe/Berlin';
+    data.shop.id = 'gid://shopify/Shop/12345';
     data.shop.plan.partnerDevelopment = !production;
     const money = {amount:euros.toFixed(2),currencyCode:'EUR'};
     Object.assign(data.order,{name:'#'+number,createdAt:new Date(now-1000).toISOString(),
       test:!production,checkoutToken:'checkout'+number,customerLocale:'ru',
       customer:{id:'gid://shopify/Customer/'+number,defaultEmailAddress:{emailAddress:'buyer@example.test',marketingState:'SUBSCRIBED'}},
-      email:'buyer@example.test',statusPageUrl:'https://test-shop.myshopify.com/orders/'+number,
+      email:'buyer@example.test',statusPageUrl:production?'https://shopify.com/12345/account/orders/'+number:'https://test-shop.myshopify.com/orders/'+number,
       shippingAddress:{countryCodeV2:country},currentSubtotalPriceSet:{shopMoney:money,presentmentMoney:{...money}}});
     shops.set(id,record);
     return data.order;
@@ -90,7 +91,11 @@ export function fixture(t,{production=false,now=start}={}) {
         codes.get(variables.discount?.code) || variables.id;
       const record = shops.get(id) ?? (shops.size === 1 && [...shops.values()][0]);
       assert.ok(record,'fixture does not recognize operation '+query.slice(0,32));
-      if ([orderQuery,contactQuery,reminderQuery].includes(query)) return structuredClone({shop:record.data.shop,order:record.data.order});
+      if ([orderQuery,contactQuery,reminderQuery,devContactQuery,devReminderQuery].includes(query)) {
+        const result = structuredClone({shop:record.data.shop,order:record.data.order});
+        if (!query.includes('statusPageUrl')) delete result.order.statusPageUrl;
+        return result;
+      }
       if (query === operations.existingCode) codes.set(variables.code,id);
       const result = await record.args.admin(query,variables);
       if (query === operations.begin) {

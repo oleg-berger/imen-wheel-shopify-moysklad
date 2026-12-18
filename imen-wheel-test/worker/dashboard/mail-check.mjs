@@ -1,4 +1,5 @@
-import {Shopify,orderQuery} from '../shopify.mjs';
+import {Shopify,orderQuery,mailContact,paid} from '../shopify.mjs';
+import {optedIn} from '../mail.mjs';
 
 // Restrict diagnostics to one failed mail job already visible to this admin.
 // Never accept an order ID from the URL, or return actual values or GraphQL messages.
@@ -9,25 +10,27 @@ export function failedMail(data) {
     data.orders.some(o=>o.orderId===j.orderId && !o.cancelled));
 }
 
-export async function checkMailAccess(env,job) {
+export async function checkMailAccess(env,job,snapshot) {
   const shopify = new Shopify(env);
   const id = job.orderId;
-  const checks = {
-    WheelOrder:orderQuery,
-    'order.email':`query WheelOrderEmail($id:ID!) { order(id:$id) { id email cancelledAt displayFinancialStatus } }`,
-    'order.statusPageUrl':`query WheelOrderLink($id:ID!) { order(id:$id) { id statusPageUrl } }`,
-    'order.statusPageUrl (CUSTOMERVIEW)':`query WheelCustomerLink($id:ID!) { order(id:$id) { id statusPageUrl(audience:CUSTOMERVIEW,notificationUsage:WEB) } }`,
-  };
-  if (job.type==='reminder') {
-    checks['customer.defaultEmailAddress (emailAddress, marketingState)'] =
-      `query WheelConsent($id:ID!) { order(id:$id) { id customer { defaultEmailAddress { emailAddress marketingState } } } }`;
-  }
-  return Promise.all(Object.entries(checks).map(async ([label,query])=>{
-    try {
-      const {order}=await shopify.query(query,{id});
-      return [label,order?.id===id?'доступно':'заказ недоступен'];
-    } catch (error) {
+  const admin = shopify.query.bind(shopify);
+  async function check(label,read) {
+    try { return [label,await read()]; }
+    catch (error) {
       return [label,error.code==='SHOPIFY_ACCESS'?'отказано':'проверка не удалась'];
     }
+  }
+  const checks = [
+    check('WheelOrder',async()=> (await admin(orderQuery,{id})).order?.id===id?'доступно':'заказ недоступен'),
+    check('Промокод и итоги',async()=>{
+      const contact=await mailContact(admin,env,id,false);
+      return contact && paid(contact) && contact.email && contact.statusPageUrl?'доступно':'нет получателя';
+    }),
+  ];
+  if (job.type==='reminder') checks.push(check('Напоминание',async()=>{
+    const contact=await mailContact(admin,env,id,true);
+    return contact && optedIn(contact) && contact.statusPageUrl && snapshot.remaining>0 &&
+      !snapshot.conflict && snapshot.dueAt>Date.now()?'условия выполнены':'условия не выполнены';
   }));
+  return Promise.all(checks);
 }
