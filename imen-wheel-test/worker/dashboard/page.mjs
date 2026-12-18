@@ -16,6 +16,7 @@ const reasons = {
   'shipping-restricted':'Ограничение доставки',disabled:'Отключён','sold-out':'Закончился',reserved:'В резерве',
 };
 const statuses = {
+  returned:'Возвращено в фонд',
   won:'Выигрыш сохранён',adding:'Добавляем в заказ',current:'Добавлено за 0 €',issued:'Код выдан',
   redeemed:'Использован',revoked:'Аннулирован',cancelled:'Отменено',expired:'Срок истёк',
   queued:'В очереди',running:'В процессе',sent:'Отправлено',done:'Выполнено',skipped:'Пропущено',
@@ -23,10 +24,12 @@ const statuses = {
   failed:'Ошибка',uncertain:'Нужна сверка',pending:'Ожидает',scheduled:'Запланировано',absent:'Не выпущен',
 };
 const jobs = {
+  returnGift:'Проверка возврата подарка',
   sync:'Сверка заказа',auto:'Авторозыгрыш',reminder:'Напоминание',delivery:'Выдача приза',revoke:'Отзыв кода',
   receipt:'Письмо с кодом',summary:'Письмо с итогами',telegram:'Telegram',flow:'Shopify Flow',
 };
 const problems = {
+  GIFT_REMOVAL_PENDING:'В отменённом заказе Shopify ещё есть активная строка подарка',
   SHOPIFY_UNAVAILABLE:'Shopify временно недоступен',FULFILLMENT_STARTED:'Сборка заказа уже началась',
   VARIANT_MISSING:'Вариант товара не найден',RECONCILE_REQUIRED:'Нужна сверка результата в Shopify',
   COUNTRY_CONFLICT:'Адрес несовместим с призом или резервом',COUNTRY_UNKNOWN:'Страна доставки неизвестна',
@@ -49,6 +52,7 @@ const problems = {
   INVALID_JOB:'Неизвестное задание',RETRY_DENIED:'Повтор отклонён',BUSY:'Уже выполняется другое задание',
 };
 const changes = {
+  checkGift:'Проверка возврата подарка',
   stock:'Изменение сектора',pause:'Пауза',resume:'Возобновление',access:'Доступ',retry:'Повтор задания',reset:'Сброс статистики',
 };
 
@@ -166,10 +170,21 @@ function prizes(d,params) {
 }
 
 function orders(d) {
+  const completed = new Map(d.jobs.filter(j=>j.type==='delivery' && j.status==='done')
+    .map(j=>[j.orderId+'/'+j.awardId,j.id]));
+  const checked = new Set(d.jobs.filter(j=>j.type==='returnGift').map(j=>j.orderId+'/'+j.awardId));
+  function returnControl(o,a) {
+    const key=o.orderId+'/'+a.id;
+    if (!d.admin || !o.cancelled || a.kind!=='gift' || a.status!=='current' ||
+        a.released || !completed.has(key) || checked.has(key)) return '';
+    return action('Проверить возврат','Проверить возврат подарка',
+      d.plainName(o.orderId)+' · '+a.label+'. В фонд вернётся только подтверждённый неотгруженный подарок.',
+      {type:'checkGift',jobId:completed.get(key)});
+  }
   const search = d.orders.length ? `<input type="search" id="search" autocomplete="off" aria-label="Номер заказа Shopify" placeholder="Номер заказа Shopify">` : '';
   return `<section>${title('Заказы · '+d.orders.length,search)}
     ${table(['Заказ','Оплата','Доставка','Положено','Выделено','Сыграно','Выигрыши и выдача'],d.orders.map(o=>{
-      const wins = o.history.map((a,i)=>`<div class="win"><b>${i+1}. ${esc(a.label)}</b> ${status(a.status)}
+      const wins = o.history.map((a,i)=>`<div class="win"><b>${i+1}. ${esc(a.label)}</b> ${status(a.kind==='gift' && a.released?'returned':a.status)}${returnControl(o,a)}
         ${small([a.sku,a.variantLabel,a.mode==='auto' ? 'Автоматически' : 'Вручную'].filter(Boolean).map(esc).join(' · ')+' · '+d.time(a.createdAt))}</div>`);
       return [
         d.order(o)+small(d.time(o.paidAt)),esc(o.amount)+' '+esc(o.currency)+small(euro(o.cents == null ? null : o.cents/100)+

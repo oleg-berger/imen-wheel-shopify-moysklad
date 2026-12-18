@@ -56,6 +56,7 @@ function shopify(orderId = "gid://shopify/Order/10") {
     drafts:new Map(), discounts:new Map(), notes:new Map(), used:[],
   };
   function response(key, vars) {
+    if (key === 'shipments') return {order};
     if (key === 'order') {
       const start = Number(vars.after || 0);
       const end = start + data.pageSize;

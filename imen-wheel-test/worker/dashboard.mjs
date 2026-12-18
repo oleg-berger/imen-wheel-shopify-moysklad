@@ -99,7 +99,7 @@ function snapshot({pool,groups,start,close,timezone,orders,jobs}) {
       ...only(order,'orderId','name','country','currency','amount','cents','currentCents','entitled','paidAt','dueAt',
         'remindAt','reminder','remaining','allocated','cancelled','conflict','simulated'),
       history:order.history.map(award => ({
-        ...only(award,'id','label','kind','amount','sku','status','mode','createdAt','expiresAt','variantLabel'),
+        ...only(award,'id','label','kind','amount','sku','status','mode','createdAt','expiresAt','variantLabel','released'),
         code:masked(award.code),
       })),
     })),
@@ -117,7 +117,7 @@ function validChange(action) {
   switch (type) {
     case 'pause': case 'resume': case 'reset':
       return fields();
-    case 'retry':
+    case 'checkGift': case 'retry':
       return fields('jobId') && typeof jobId === 'string' && !!jobId && jobId.length <= 512;
     case 'stock':
       return fields('sector','remaining','disabled') && Number.isInteger(sector) && sector >= 0 && sector < 16 &&
@@ -175,6 +175,7 @@ export function dashboardRpc({kv,env,identity,action,view,mutate}) {
     change = {before,after:action.enabled};
     kv.put(prefix + 'disabled',action.enabled ? disabled.filter(v => v !== email) : [...disabled,email]);
   } else {
+    if (type === 'checkGift') entry.jobId = action.jobId;
     if (type === 'retry') {
       const job = view().jobs.find(job => job.id === action.jobId);
       if (job?.status !== 'failed') return conflict;

@@ -2,7 +2,7 @@ import {Engine, completeAward, ref, present} from './engine.mjs';
 import {orderQuery,mailContact,fault,paid,checkShop,Shopify} from './shopify.mjs';
 import {customerOwnsOrder} from './checkout-context.mjs';
 import {updateAward,releaseAward} from './campaign.mjs';
-import {deliverGift,issueCard,revokeCard} from './rewards.mjs';
+import {deliverGift,issueCard,revokeCard,verifyGiftReturn} from './rewards.mjs';
 import {mailContent,writeCounter,handoff,optedIn,testRecipient} from './mail.mjs';
 import {telegram,telegramText} from './telegram.mjs';
 import {Jobs} from './jobs.mjs';
@@ -120,6 +120,20 @@ export class Runner {
           snapshot.history.slice(0,index).some(a=>a.kind==='gift' && !completeAward(a))) return 'blocked';
     }
     const {order,dates} = await this.inspect(id);
+    if (type === 'returnGift') {
+      const award=engine.award(id,awardId);
+      if (award?.released) return 'skipped';
+      if (!engine.read(id).cancelled || award?.status!=='current' || !order.cancelledAt) throw fault('CANCEL_REVIEW');
+      await verifyGiftReturn({admin,env,order,award});
+      return this.transaction(()=>{
+        const latest=engine.award(id,awardId);
+        if (latest?.released) return 'skipped';
+        if (latest?.status!=='current' || latest.sku!==award.sku || latest.kind!=='gift') throw fault('CANCEL_REVIEW');
+        updateAward(kv,id,awardId,{status:'cancelled'});
+        releaseAward(kv,id,awardId);
+        return 'done';
+      });
+    }
     const payment = type === 'sync' ? JSON.parse(job.payload).paidAt : null;
     let snapshot = this.transaction(()=>engine.sync(order,dates,payment));
     if (!snapshot) return 'skipped';
@@ -199,10 +213,10 @@ export class Runner {
     updateAward(kv,id,awardId,{status:'adding'});
     if (award.kind === 'gift') {
       const key = 'edit:'+ref(id,awardId);
-      await deliverGift({admin,orderId:id,env,award,country:snapshot.shippingCountry,
+      const {variantId} = await deliverGift({admin,orderId:id,env,award,country:snapshot.shippingCountry,
         state:kv.get(key),checkpoint:async state=>{ kv.put(key,state); }});
       this.transaction(()=>{
-        updateAward(kv,id,awardId,{status:'current'});
+        updateAward(kv,id,awardId,{status:'current',variantId});
         kv.delete(key);
       });
     } else {

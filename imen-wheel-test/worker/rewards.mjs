@@ -14,6 +14,14 @@ const DRAFT = `id originalOrder { id } totalOutstandingSet ${MONEY} totalPriceSe
 const ERRORS = 'userErrors { field }';
 
 export const operations = {
+  shipments: `query WheelGiftShipments($id:ID!) {
+    order(id:$id) {
+      id cancelledAt updatedAt
+      fulfillments(first:10) {
+        id fulfillmentLineItems(first:50) { pageInfo { hasNextPage } nodes { lineItem { id } } }
+      }
+    }
+  }`,
   order: `query WheelRewardOrder($id:ID!, $after:String) { ${SHOP} order(id:$id) { ${ORDER}
     updatedAt shippingAddress { countryCodeV2 } merchantEditable displayFulfillmentStatus
     totalOutstandingSet ${MONEY} currentTotalPriceSet ${MONEY}
@@ -144,6 +152,62 @@ async function variantFor(admin, award) {
     (v.sku === sku || v.barcodes?.nodes?.some(b => b.value === sku)) && v.product?.status === 'ACTIVE');
   verify(productVariants?.pageInfo?.hasNextPage === false && matches?.length === 1 && matches[0].id, 'VARIANT_MISSING');
   return matches[0].id;
+}
+
+// An order may be cancelled after shipping. Match the exact free line on
+// a stable Shopify snapshot, even when a paid unit has the same variant.
+export async function verifyGiftReturn({admin,env,order,award}) {
+  validateAward(order.id,award,'gift');
+  const confirmed = ok => verify(ok,'CANCEL_REVIEW');
+  confirmed(Number.isFinite(Date.parse(order.cancelledAt)));
+  const variantId = award.variantId ?? await variantFor(admin,award);
+  const marker = 'IMEN ' + award.id;
+  const seen = new Set(), cursors = new Set();
+  let after=null, first, gift;
+  for (;;) {
+    const result = await request(admin,'order',{id:order.id,after});
+    checkOrigin(result,order.id,env);
+    const page = result.order;
+    first ??= page;
+    confirmed(page.cancelledAt===order.cancelledAt && page.updatedAt && page.updatedAt===first.updatedAt);
+    const {nodes,pageInfo} = page.lineItems ?? {};
+    confirmed(Array.isArray(nodes) && typeof pageInfo?.hasNextPage==='boolean');
+    for (const line of nodes) {
+      confirmed(line?.id && !seen.has(line.id) && Array.isArray(line.discountAllocations));
+      seen.add(line.id);
+      const tags = line.discountAllocations.map(a=>a.discountApplication)
+        .filter(a=>a?.title===marker || a?.description===marker);
+      if (!tags.length) continue;
+      confirmed(!gift && tags.length===1 && fullDiscount(tags[0].value) &&
+        line.variant?.id===variantId && line.quantity===1 &&
+        zero(line.discountedTotalSet) && zero(line.discountedUnitPriceAfterAllDiscountsSet));
+      gift = line;
+    }
+    if (!pageInfo.hasNextPage) break;
+    after = pageInfo.endCursor;
+    confirmed(after && !cursors.has(after));
+    cursors.add(after);
+  }
+  confirmed(gift && Array.isArray(first.fulfillments));
+  if (!first.fulfillments.length) {
+    confirmed(['FULFILLMENT_NOT_REQUIRED','UNFULFILLED','RESTOCKED'].includes(first.displayFulfillmentStatus));
+    // Shopify can deliver the cancellation before the line reduction is visible.
+    if (gift.currentQuantity===1) throw fault('GIFT_REMOVAL_PENDING');
+    confirmed(gift.currentQuantity===0);
+    return;
+  }
+  confirmed(gift.currentQuantity===0);
+  // Other lines may have shipped. Truncated evidence always needs review.
+  const {order:detail} = await request(admin,'shipments',{id:order.id});
+  confirmed(detail?.id===order.id && detail.cancelledAt===order.cancelledAt &&
+    detail.updatedAt===first.updatedAt && Array.isArray(detail.fulfillments) &&
+    detail.fulfillments.length>0 && detail.fulfillments.length<10 &&
+    detail.fulfillments.some(f=>f.id===first.fulfillments[0].id));
+  for (const shipment of detail.fulfillments) {
+    const lines=shipment.fulfillmentLineItems;
+    confirmed(lines?.pageInfo?.hasNextPage===false && Array.isArray(lines.nodes) &&
+      lines.nodes.length>0 && lines.nodes.every(n=>seen.has(n.lineItem?.id) && n.lineItem.id!==gift.id));
+  }
 }
 
 // A fingerprint of all pre-existing lines is small enough to checkpoint even for large orders.

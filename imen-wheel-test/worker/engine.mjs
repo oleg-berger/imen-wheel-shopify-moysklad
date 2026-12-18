@@ -74,8 +74,15 @@ export class Engine {
       this.kv.put(metaKey(id),meta);
     }
     const before = this.read(id);
-    if (before.cancelled) return before;
-    if (cancelled(order)) return this.cancel(id,before);
+    if (before.cancelled) {
+      // A refund webhook may have arrived before Shopify confirmed cancellation.
+      if (order.cancelledAt && meta.awaitingCancellation) {
+        this.queueGiftReturns(id,before);
+        this.kv.put(metaKey(id),{...meta,awaitingCancellation:false});
+      }
+      return before;
+    }
+    if (cancelled(order)) return this.cancel(id,before,order.cancelledAt);
     if (!paid(order)) throw fault('PAYMENT_UNCONFIRMED');
 
     if (!first && order.displayFinancialStatus === 'PARTIALLY_REFUNDED') {
@@ -112,10 +119,19 @@ export class Engine {
     if (before.remaining !== next.remaining || before.conflict !== next.conflict || before.pending !== next.pending) this.refreshFlow(id);
     return next;
   }
-  cancel(id,before) {
+  queueGiftReturns(id,snapshot) {
+    for (const award of snapshot.history) {
+      if (award.kind==='gift' && !award.released && award.status==='current') {
+        this.jobs.add('returnGift',id,{key:ref(id,award.id),awardId:award.id});
+      }
+    }
+  }
+  cancel(id,before,cancelledAt) {
     reduce(this.kv,id,0,true);
     this.jobs.stop(id);
     this.refreshFlow(id);
+    if (cancelledAt) this.queueGiftReturns(id,before);
+    else this.kv.put(metaKey(id),{...this.meta(id),awaitingCancellation:true});
     for (const award of before.history) {
       const key = ref(id,award.id);
       const phase = this.kv.get('edit:'+key)?.phase;
@@ -124,7 +140,7 @@ export class Engine {
       } else if (award.kind === 'gift' && award.status !== 'current' && !['committing','done'].includes(phase)) {
         updateAward(this.kv,id,award.id,{status:'cancelled'});
         releaseAward(this.kv,id,award.id);
-      } else {
+      } else if (!cancelledAt || award.kind!=='gift' || award.status!=='current') {
         this.notify('review-'+key,'review',id,{awardId:award.id,error:'CANCEL_REVIEW'});
       }
     }
@@ -176,18 +192,29 @@ export class Engine {
     const pool = poolState(this.kv);
     if (pool.reserved || this.jobs.get('telegram/final') || !(pool.closed || now >= this.kv.get('dates')?.close)) return;
     if (!this.jobs.rows('SELECT id FROM purchases LIMIT 1').length) return;
-    if (this.jobs.rows(`SELECT id FROM work WHERE type IN ('delivery','auto','sync','revoke')
+    if (this.jobs.rows(`SELECT id FROM work WHERE type IN ('delivery','auto','sync','revoke','returnGift')
         AND status NOT IN ('done','skipped') LIMIT 1`).length) return;
     const {orders,jobs} = this.view();
     const awards = orders.flatMap(o=>o.history);
     if (orders.some(o=>o.conflict) || awards.some(a=>!completeAward(a))) return;
     this.notify('final','final',null,{orders:orders.length,cancelled:orders.filter(o=>o.cancelled).length,
       manual:awards.filter(a=>a.mode==='manual').length,auto:awards.filter(a=>a.mode==='auto').length,
-      gifts:awards.filter(a=>a.kind==='gift').length,cards:awards.filter(a=>a.kind==='card').length,
+      gifts:awards.filter(a=>a.kind==='gift' && !a.released).length,cards:awards.filter(a=>a.kind==='card').length,
       errors:jobs.filter(j=>j.error || j.tries).length});
   }
   mutate(action) {
     const {type,sector,remaining,disabled,jobId} = action;
+    if (type === 'checkGift') {
+      const job=this.jobs.get(jobId);
+      if (job?.type!=='delivery' || job.status!=='done') throw fault('RETRY_DENIED');
+      const {orderId:id,awardId}=job;
+      const award=this.award(id,awardId);
+      const key=ref(id,awardId);
+      if (!this.read(id).cancelled || award?.kind!=='gift' || award.status!=='current' ||
+          award.released || this.jobs.get('returnGift/'+key)) throw fault('RETRY_DENIED');
+      this.jobs.add('returnGift',id,{key,awardId});
+      return {before:'current',after:'queued'};
+    }
     if (type === 'retry') {
       this.jobs.retry(jobId);
       return {before:'failed',after:'queued'};
