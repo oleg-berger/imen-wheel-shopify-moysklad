@@ -29,6 +29,7 @@ const jobs = {
   receipt:'Письмо с кодом',summary:'Письмо с итогами',telegram:'Telegram',flow:'Shopify Flow',
 };
 const problems = {
+  CARD_ISSUE_APPLIESONSUBSCRIPTION_INVALID:'При создании скидки Shopify отклонил параметр подписки',
   GIFT_REMOVAL_PENDING:'В отменённом заказе Shopify ещё есть активная строка подарка',
   SHOPIFY_UNAVAILABLE:'Shopify временно недоступен',FULFILLMENT_STARTED:'Сборка заказа уже началась',
   VARIANT_MISSING:'Вариант товара не найден',RECONCILE_REQUIRED:'Нужна сверка результата в Shopify',
@@ -61,9 +62,10 @@ const esc = text => String(text ?? '—').replace(/[&<>"']/g, c => entities[c]);
 const label = (dictionary,key) => esc(Object.hasOwn(dictionary,key) ? dictionary[key] : key);
 function problem(job) {
   const code = job.error || job.events?.findLast(e=>e.error)?.error;
+  if (Object.hasOwn(problems,code)) return label(problems,code);
   if (code?.startsWith('CARD_ISSUE_')) return 'Создание скидки · '+esc(code.slice(11));
   if (code?.startsWith('CARD_RECORD_')) return 'Запись выигрыша · '+esc(code.slice(12));
-  return label(problems,code);
+  return esc(code);
 }
 const percent = value => Number.isFinite(value) ?
   `<span class="percent">${value.toLocaleString('ru-RU',{maximumFractionDigits:5})} %</span>` : '—';

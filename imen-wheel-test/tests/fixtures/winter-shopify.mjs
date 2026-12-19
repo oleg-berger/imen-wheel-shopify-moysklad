@@ -34,8 +34,8 @@ function basicDiscount(input, currencyCode) {
     customerGets:{
       items:{ allItems:input.customerGets.items.all },
       value:{ amount:{ amount, currencyCode }, appliesOnEachItem },
-      appliesOnOneTimePurchase:input.customerGets.appliesOnOneTimePurchase,
-      appliesOnSubscription:input.customerGets.appliesOnSubscription,
+      appliesOnOneTimePurchase:input.customerGets.appliesOnOneTimePurchase ?? true,
+      appliesOnSubscription:input.customerGets.appliesOnSubscription ?? false,
     },
   };
 }

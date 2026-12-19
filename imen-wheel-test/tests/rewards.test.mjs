@@ -169,7 +169,7 @@ test('T12 sends one fixed, non-combinable merchandise discount with a single glo
   assert.deepEqual(input.combinesWith, { orderDiscounts:false, productDiscounts:false, shippingDiscounts:false });
   assert.equal(input.minimumRequirement, undefined);
   assert.deepEqual(input.customerGets, {
-    items:{ all:true }, appliesOnOneTimePurchase:true, appliesOnSubscription:false,
+    items:{ all:true },
     value:{ discountAmount:{ amount:'200.00', appliesOnEachItem:false } },
   });
   assert.equal(input.startsAt, '2026-12-22T13:05:00.782Z');
@@ -181,6 +181,26 @@ test('T12 sends one fixed, non-combinable merchandise discount with a single glo
   assert.equal(JSON.stringify(note).includes(code), false);
   assert.deepEqual(data.mutations, ['issue', 'record']);
   assert.deepEqual(data.lines, [line('paid')]);
+});
+
+test('production shops rejecting subscription input accept both fixed amounts, including on retry',async()=>{
+  for (const amount of [25,75]) {
+    const {coupon,data}=shopify();
+    coupon.env.ENVIRONMENT='production';
+    data.shop.plan.partnerDevelopment=false;
+    data.order.test=false;
+    const admin=(op,vars)=>{
+      if (op===operations.issue && Object.keys(vars.discount.customerGets).some(k=>k.startsWith('appliesOn'))) {
+        return {discountCodeBasicCreate:{userErrors:[{field:['basicCodeDiscount','customerGets','appliesOnSubscription'],code:'INVALID'}]}};
+      }
+      return coupon.admin(op,vars);
+    };
+    const args={...coupon,award:{...coupon.award,amount},admin};
+    const issued=await issueCard(args);
+    assert.deepEqual(await issueCard(args),issued);
+    assert.equal(data.input.customerGets.value.discountAmount.amount,amount.toFixed(2));
+    assert.deepEqual(data.mutations,['issue','record']);
+  }
 });
 
 test('distinct card wins get separate codes and order notes without overwriting a previous win', async () => {
@@ -221,6 +241,8 @@ test('foreign, edited, expired or already redeemed codes never cause a second is
     d => { d.customerGets.value.amount.currencyCode = 'USD'; },
     d => { d.customerGets.value.amount.amount = '200.01'; },
     d => { d.customerGets.value.appliesOnEachItem = true; },
+    d => { d.customerGets.appliesOnSubscription = true; },
+    d => { d.customerGets.appliesOnOneTimePurchase = false; },
   ]) {
     const { coupon, data, discount } = shopify();
     data.lose = 'issue';

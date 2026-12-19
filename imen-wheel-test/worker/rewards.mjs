@@ -460,9 +460,10 @@ export async function issueCard(args) {
       title:(currency === 'USD' ? 'DEV SIMULATION ' : '') + 'IMÉN ' + amount + ' ' + currency,
       tags:[identity.tag], code, usageLimit:1, appliesOncePerCustomer:true, context:{ all:'ALL' },
       combinesWith:NO_COMBINATIONS,
+      // Some shops reject even an explicit appliesOnSubscription:false. Submit only
+      // the basic discount and verify the returned purchase types in readCard before use.
       customerGets:{
         items:{ all:true }, value:{ discountAmount:{ amount:amount.toFixed(2), appliesOnEachItem:false } },
-        appliesOnOneTimePurchase:true, appliesOnSubscription:false,
       },
       startsAt:new Date(award.createdAt).toISOString(),
       endsAt:new Date(award.expiresAt).toISOString(),
