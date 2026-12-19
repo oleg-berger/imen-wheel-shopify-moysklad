@@ -59,9 +59,9 @@ export const operations = {
     } } }
   }`,
   issue: `mutation WheelIssueDiscount($discount:DiscountCodeBasicInput!) {
-    discountCodeBasicCreate(basicCodeDiscount:$discount) { codeDiscountNode { id } ${ERRORS} } }`,
+    discountCodeBasicCreate(basicCodeDiscount:$discount) { codeDiscountNode { id } userErrors { field code } } }`,
   record: `mutation WheelRecordWin($win:MetafieldsSetInput!) {
-    metafieldsSet(metafields:[$win]) { metafields { key jsonValue } ${ERRORS} } }`,
+    metafieldsSet(metafields:[$win]) { metafields { key jsonValue } userErrors { field code } } }`,
   deactivate: `mutation WheelDeactivateDiscount($id:ID!) {
     discountCodeDeactivate(id:$id) { codeDiscountNode { id } ${ERRORS} } }`,
   usage: `query WheelDiscountUsage($query:String!) { orders(first:1,query:$query) { nodes { discountCodes } } }`,
@@ -85,9 +85,23 @@ async function request(admin, operation, variables) {
   return data;
 }
 
+// Keep only schema field names and enum values. Never persist raw error paths or messages.
+const cardFields = new Set(['code','title','tags','context','all','usageLimit','appliesOncePerCustomer',
+  'combinesWith','customerGets','items','discountAmount','amount','appliesOnEachItem',
+  'appliesOnOneTimePurchase','appliesOnSubscription','startsAt','endsAt','recurringCycleLimit',
+  'ownerId','namespace','key','value','type','compareDigest']);
+function cardError(operation, error) {
+  const field = Array.isArray(error?.field) && error.field.findLast(part=>cardFields.has(part));
+  const reason = /^[A-Z][A-Z_]{1,80}$/.test(error?.code) ? error.code : 'REJECTED';
+  return ['CARD',operation,field || 'input',reason].join('_').toUpperCase().slice(0,49);
+}
+
 async function mutate(admin, operation, name, variables) {
   const payload = (await request(admin, operation, variables))[name];
   verify(Array.isArray(payload?.userErrors), 'SHOPIFY_RESPONSE');
+  if (payload.userErrors.length && (operation === 'issue' || operation === 'record')) {
+    throw fault(cardError(operation,payload.userErrors[0]));
+  }
   verify(!payload.userErrors.length, 'SHOPIFY_REJECTED');
   return payload;
 }

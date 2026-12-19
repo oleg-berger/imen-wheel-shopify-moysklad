@@ -5,6 +5,7 @@ import {fixture,worker,start} from './fixtures/winter-runtime.mjs';
 import {cost} from '../worker/shopify.mjs';
 import {poolState} from '../worker/campaign.mjs';
 import {mailContent} from '../worker/mail.mjs';
+import {operations} from '../worker/rewards.mjs';
 
 function drawAt(t,...numbers) {
   let i = 0;
@@ -94,6 +95,36 @@ test('T04 no visit, no consent, withdrawn consent, missing email, no late remind
   for (const order of [...orders,late]) assert.equal(f.status(order.id).history[0].mode,'auto');
   assert.equal(f.reminders.size,0);
   assert.equal(f.mail.length,2);
+});
+
+test('validation stops unchanged input, retry after restart issues the original code and one receipt',async t=>{
+  const f = fixture(t,{production:true});
+  drawAt(t,0.999);
+  const order = f.create(60);
+  await f.event(order);
+  await f.play(order,1);
+  const original = f.status(order.id).history[0];
+  const admin = f.app.runner.admin;
+  f.app.runner.admin = (query,vars)=>query===operations.issue ?
+    {discountCodeBasicCreate:{userErrors:[{code:'TOO_LONG',field:['basicCodeDiscount','tags','0'],message:original.code}]}} :
+    admin(query,vars);
+  await f.drain();
+  const job = f.app.jobs.report().find(j=>j.type==='delivery');
+  assert.equal(job.status,'failed');
+  assert.equal(job.error,'CARD_ISSUE_TAGS_TOO_LONG');
+  assert.equal(job.tries,1);
+  assert.ok(!JSON.stringify(job).includes(original.code));
+  assert.equal(f.mail.length,0);
+  f.restart();
+  f.app.jobs.retry(job.id);
+  await f.drain();
+  await f.app.runner.run(job.id);
+  await f.drain();
+  assert.equal(f.shops.get(order.id).data.discounts.size,1);
+  assert.equal(f.status(order.id).history.length,1);
+  assert.equal(f.mail.length,1);
+  assert.ok(f.mail[0].text.includes(original.code));
+  assert.equal(f.app.jobs.report().find(j=>j.type==='receipt').status,'sent');
 });
 
 test('T05/T12 manual code, redemption on another paid order, no automatic code email',async t=>{

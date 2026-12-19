@@ -60,7 +60,9 @@ export class Jobs {
     const code = safeCode(error);
     const tries = job.tries + 1;
     const uncertain = this.get(job.id).status === 'sending' && !error?.rejected;
-    const status = uncertain ? 'uncertain' : permanent.has(code) || tries >= 8 ? 'failed' : 'queued';
+    // Replaying an unchanged, invalid discount input cannot repair a validation failure.
+    const invalidCard = /^CARD_(ISSUE|RECORD)_/.test(code) && !/_(TAKEN|STALE_OBJECT|INTERNAL_ERROR)$/.test(code);
+    const status = uncertain ? 'uncertain' : permanent.has(code) || invalidCard || tries >= 8 ? 'failed' : 'queued';
     this.change(job,status,uncertain ? 'DELIVERY_UNCONFIRMED' : code,
       Date.now() + Math.min(300_000, 2_000 * 2**job.tries),tries);
     return status;

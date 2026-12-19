@@ -324,8 +324,23 @@ test('Shopify rejection or a partial response does not leak codes or masquerade 
   const rejected = async (op, vars) => op === operations.issue
     ? { discountCodeBasicCreate:{ userErrors:[{ message:'Code already taken ' + code }] } }
     : coupon.admin(op, vars);
-  await assert.rejects(issueCard({ ...coupon, admin:rejected }), { code:'SHOPIFY_REJECTED', message:'SHOPIFY_REJECTED' });
+  await assert.rejects(issueCard({ ...coupon, admin:rejected }), { code:'CARD_ISSUE_INPUT_REJECTED', message:'CARD_ISSUE_INPUT_REJECTED' });
   assert.deepEqual(data.mutations, []);
+});
+
+test('card rejection identifies the mutation and safe field, then retries the same award',async()=>{
+  for (const [op,key,field,reason,expected] of [
+    ['issue','discountCodeBasicCreate',['basicCodeDiscount','tags','0'],'TOO_LONG','CARD_ISSUE_TAGS_TOO_LONG'],
+    ['issue','discountCodeBasicCreate',[code],code,'CARD_ISSUE_INPUT_REJECTED'],
+    ['record','metafieldsSet',['metafields','0','value'],'INVALID_VALUE','CARD_RECORD_VALUE_INVALID_VALUE'],
+  ]) {
+    const {coupon,data} = shopify();
+    const admin = (query,vars)=>query===operations[op] ?
+      {[key]:{userErrors:[{field,code:reason,message:'Private '+code}]}} : coupon.admin(query,vars);
+    await assert.rejects(issueCard({...coupon,admin}),{code:expected,message:expected});
+    await issueCard(coupon);
+    assert.deepEqual(data.mutations,['issue','record']);
+  }
 });
 
 test('only an explicitly configured development store can use a simulated USD discount', async () => {

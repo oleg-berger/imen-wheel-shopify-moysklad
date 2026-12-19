@@ -256,6 +256,18 @@ test('audit keeps actor, time, reason and before/after, including older pages in
   assert.throws(()=>dashboardRpc({kv:{get(){}},env,identity:admin,action:{type:'reset',reason},mutate(){ throw Error('rollback'); }}),/rollback/);
 });
 
+test('cards distinguish individual receipts from the automatic summary and show the rejected stage',async()=>{
+  const {data,request}=fixture();
+  const history=data.orders[0].history;
+  history.push({...history[1],id:'wheel-spin-3',mode:'manual'});
+  data.jobs.push({type:'receipt',orderId,awardId:'wheel-spin-3',status:'sent',events:[]});
+  data.jobs[0].error='CARD_ISSUE_TAGS_TOO_LONG';
+  const codes=await (await request('/dashboard?view=codes')).text();
+  assert.match(codes,/Письмо.*Нужна сверка.*Отправлено/s);
+  assert.doesNotMatch(codes,/FAKE-DO-NOT-EXPOSE/);
+  assert.match(await (await request('/dashboard?view=errors')).text(),/Создание скидки · TAGS_TOO_LONG/);
+});
+
 test('HTML renders all seven Russian sections with CSP, scoped controls and country groups',async()=>{
   const app=fixture();
   const cases=[

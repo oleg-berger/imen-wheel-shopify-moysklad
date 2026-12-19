@@ -59,7 +59,12 @@ const changes = {
 const entities = {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
 const esc = text => String(text ?? '—').replace(/[&<>"']/g, c => entities[c]);
 const label = (dictionary,key) => esc(Object.hasOwn(dictionary,key) ? dictionary[key] : key);
-const problem = job => label(problems,job.error || job.events.findLast(e=>e.error)?.error);
+function problem(job) {
+  const code = job.error || job.events?.findLast(e=>e.error)?.error;
+  if (code?.startsWith('CARD_ISSUE_')) return 'Создание скидки · '+esc(code.slice(11));
+  if (code?.startsWith('CARD_RECORD_')) return 'Запись выигрыша · '+esc(code.slice(12));
+  return label(problems,code);
+}
 const percent = value => Number.isFinite(value) ?
   `<span class="percent">${value.toLocaleString('ru-RU',{maximumFractionDigits:5})} %</span>` : '—';
 const euro = n => Number.isFinite(n) ? n.toLocaleString('ru-RU',{style:'currency',currency:'EUR'}) : '—';
@@ -211,19 +216,21 @@ function schedule(d) {
 }
 
 function codes(d) {
+  const receipts = new Map(d.jobs.filter(j=>j.type==='receipt').map(j=>[j.orderId+'/'+j.awardId,j.status]));
   const rows = d.orders.flatMap(o=>o.history.flatMap((a,i)=>a.kind==='card' ? [[
     d.order(o),String(i+1),euro(a.amount),`<code>${esc(a.code)}</code>`,d.time(a.expiresAt),
     status(a.status==='issued' && a.expiresAt && a.expiresAt<=d.now ? 'expired' : a.status),
+    status(a.mode==='auto' ? d.byJob.get(o.orderId+'|summary')?.status : receipts.get(o.orderId+'/'+a.id)),
   ]] : []));
   return `<section>${title('Промокоды · '+rows.length)}
-    ${table(['Заказ','Попытка','Номинал','Код','Действует до','Состояние'],rows,'Пока нет выигрышей с промокодом')}</section>`;
+    ${table(['Заказ','Попытка','Номинал','Код','Действует до','Состояние','Письмо'],rows,'Пока нет выигрышей с промокодом')}</section>`;
 }
 
 function problemsTable(d) {
   const log = d.jobs.filter(j=>['sent','done','skipped'].includes(j.status) && j.events.some(e=>e.error));
   function list(rows,message) {
     return table(['Заказ','Этап и попытка','Причина','Статус','История повторов',...(d.admin?['Действие']:[])],rows.map(j=>{
-      const history = j.events.map(e=>`<div class="win">${d.time(e.at)} ${status(e.status)}${e.error ? small(label(problems,e.error)) : ''}</div>`);
+      const history = j.events.map(e=>`<div class="win">${d.time(e.at)} ${status(e.status)}${e.error ? small(problem(e)) : ''}</div>`);
       const attempt = j.awardId ? small(esc(String(j.awardId).replace(/^wheel-spin-/,'№ '))) : '';
       const next = j.status==='queued' && j.due ? small('Следующий запуск · '+d.time(j.due)) : '';
       return [d.name(j.orderId),label(jobs,j.type)+attempt,problem(j),status(j.status)+next,
