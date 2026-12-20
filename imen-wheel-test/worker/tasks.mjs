@@ -1,9 +1,10 @@
 import {Engine, completeAward, ref, present} from './engine.mjs';
 import {orderQuery,mailContact,fault,paid,checkShop,Shopify} from './shopify.mjs';
 import {customerOwnsOrder} from './checkout-context.mjs';
+import {checkoutKey, CheckoutHints} from './checkout-preflight.mjs';
 import {updateAward,releaseAward} from './campaign.mjs';
 import {deliverGift,issueCard,revokeCard,verifyGiftReturn} from './rewards.mjs';
-import {mailContent,writeCounter,handoff,optedIn,testRecipient} from './mail.mjs';
+import {mailContent,writeCounter,handoff,optedIn,testRecipient,claimReminder} from './mail.mjs';
 import {telegram,telegramText} from './telegram.mjs';
 import {Jobs} from './jobs.mjs';
 import {gmail,reminderContent} from './gmail.mjs';
@@ -15,6 +16,7 @@ export class Runner {
     this.kv = storage.kv;
     this.jobs = new Jobs(storage.sql);
     this.engine = new Engine(this.kv,this.jobs,env);
+    this.hints = new CheckoutHints(this.kv,env);
     const shopify = new Shopify(env);
     this.admin = shopify.query.bind(shopify);
     this.locks = new Map();
@@ -44,8 +46,23 @@ export class Runner {
   }
   async play(input,sub,action) {
     const {orderId:id,checkoutToken,requestId} = input;
+    if (action === 'state' && checkoutToken && !this.engine.meta(id)) {
+      const key = await checkoutKey(checkoutToken);
+      const job = this.jobs.get('sync/paid/'+id);
+      if (!job) {
+        const pending = this.hints.pending(key);
+        if (pending) return pending;
+      }
+    }
     return this.serial(id,async()=>{
-      const {order,dates} = await this.inspect(id);
+      let current;
+      try { current = await this.inspect(id); }
+      catch (error) {
+        // Thank you can receive an OrderIdentity before Admin can read the order.
+        if (action === 'state' && checkoutToken && error.code === 'ORDER_UNAVAILABLE') return {pending:true};
+        throw error;
+      }
+      const {order,dates} = current;
       if (!customerOwnsOrder(order,checkoutToken,sub)) return {attempts:0};
       const now = Date.now();
       // Only a recorded orders/paid event can create a reservation, never a page view.
@@ -77,7 +94,8 @@ export class Runner {
       try {
         const result = await this.execute(job);
         this.transaction(()=>{
-          if (result === 'wait') this.jobs.change(job,'queued',null,Date.now()+2000);
+          if (result?.retryAt) this.jobs.change(job,'queued',null,result.retryAt);
+          else if (result === 'wait') this.jobs.change(job,'queued',null,Date.now()+2000);
           else if (result === 'blocked') this.jobs.change(job,'queued','WAITING_FOR_DELIVERY',Date.now()+300000);
           else {
             this.jobs.change(job,result || 'done');
@@ -140,7 +158,7 @@ export class Runner {
     const meta = engine.meta(id);
     if (type === 'flow') {
       const remaining = snapshot.cancelled || snapshot.conflict || snapshot.pending || Date.now() >= meta.dueAt ? 0 : snapshot.remaining;
-      await writeCounter(admin,meta,remaining);
+      await writeCounter(admin,meta,remaining,kv.get('flow:'+id)?.until);
       return;
     }
     if (type === 'revoke') {
@@ -181,16 +199,24 @@ export class Runner {
     if (type === 'reminder') {
       if (!optedIn(contact)) return 'skipped';
       testRecipient(env,contact.email);
-      if (env.MAIL_PROVIDER === 'gmail') {
-        const reminder = reminderContent(snapshot.remaining,contact.statusPageUrl,meta.language,env.MAIL_FROM);
-        return gmail(env,contact.email,reminder,sending,meta.dueAt);
+      if (Date.now() < meta.remindAt) return {retryAt:meta.remindAt};
+      const provider = env.REMINDER_PROVIDER ?? (env.MAIL_PROVIDER === 'gmail' ? 'gmail' : 'shopify');
+      if (provider === 'shopify') {
+        if (env.FLOW_ENABLED !== 'true') throw fault('FLOW_CONFIG');
+        if (contact.customer.id !== order.customer?.id) throw fault('ORDER_MISMATCH');
+        const slot = this.transaction(()=>claimReminder(kv,this.jobs,meta,contact.customer.id,env));
+        if (slot.retryAt) return slot;
+        await writeCounter(admin,meta,snapshot.remaining,slot.until);
+        if (Date.now() >= meta.dueAt) return 'skipped';
+        // An upsert is idempotent even if the first response was lost. It
+        // confirms only the handoff, never a send or a successful delivery.
+        await handoff(admin,meta,snapshot.remaining);
+        return 'handed_off';
       }
-      if (env.FLOW_ENABLED !== 'true') throw fault('FLOW_CONFIG');
-      kv.put('flow:'+id,true);
-      await writeCounter(admin,meta,snapshot.remaining);
-      if (Date.now() >= meta.dueAt) return 'skipped';
-      await handoff(admin,meta,snapshot.remaining);
-      return 'done';
+      // A rollback must not resend a possibly accepted Flow reminder via Gmail.
+      if (kv.get('flow:'+id) || provider !== 'gmail' || env.MAIL_PROVIDER !== 'gmail') throw fault('FLOW_CONFIG');
+      const reminder = reminderContent(snapshot.remaining,contact.statusPageUrl,meta.language,env.MAIL_FROM);
+      return gmail(env,contact.email,reminder,sending,meta.dueAt);
     }
     if (!['receipt','summary'].includes(type)) throw fault('INVALID_JOB');
     const message = mailContent(snapshot,awardId,contact.statusPageUrl,meta.language);

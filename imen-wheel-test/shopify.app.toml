@@ -11,6 +11,17 @@ automatically_update_urls_on_dev = true
 [webhooks]
 api_version = "2026-10"
 
+# Advisory only. Never subscribe to customer details or payment fields.
+[[webhooks.subscriptions]]
+topics = ["checkouts/create"]
+uri = "https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/webhooks/checkouts-create"
+include_fields = ["token", "subtotal_price", "currency", "updated_at"]
+
+[[webhooks.subscriptions]]
+topics = ["checkouts/update"]
+uri = "https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/webhooks/checkouts-update"
+include_fields = ["token", "subtotal_price", "currency", "updated_at"]
+
 [[webhooks.subscriptions]]
 topics = ["orders/paid"]
 uri = "https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/webhooks/orders-paid"

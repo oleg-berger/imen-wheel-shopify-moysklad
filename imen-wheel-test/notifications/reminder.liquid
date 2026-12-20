@@ -1,8 +1,44 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;background:#eef1ee;padding:20px 10px">
+<table role="presentation" align="center" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width:560px;background:white;border-radius:24px">
+<tr><td align="center">
+<img src="https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/mail/v1/wheel.jpg" width="560" height="187" alt="IMÉN Christmas" style="display:block;width:100%;height:auto;max-width:560px;border-radius:24px 24px 0 0">
 {% assign current_epoch = 'now' | date: '%s' | plus: 0 %}
-{% for purchase in customer.orders %}
-  {% assign counter = purchase.metafields.imen_wheel.remaining.value | plus: 0 %}
-  {% assign expires = purchase.metafields.imen_wheel.deadline.value | plus: 0 %}
-  {% if counter > 0 and expires > current_epoch and purchase.cancelled == false and purchase.order_status_url != blank %}
+{% assign store_id = shop.id | plus: 0 %}
+{% assign matches = 0 %}
+{% assign purchase = nil %}
+{% assign play_url = nil %}
+{% for tag in customer.tags %}
+  {% assign fields = tag | downcase | split: '-' %}
+  {% if fields.first == 'imenxmas26' %}
+    {% assign matches = matches | plus: 1 %}
+    {% assign target_id = fields[1] | plus: 0 | floor %}
+    {% assign counter = fields[2] | plus: 0 | floor %}
+    {% assign issued = fields[3] | plus: 0 | floor %}
+    {% assign age = current_epoch | minus: issued %}
+    {% capture canonical %}imenxmas26-{{ target_id }}-{{ counter }}-{{ issued }}{% endcapture %}
+    {% if canonical == tag and target_id > 0 and store_id > 0 and counter > 0 and counter <= 152 and age >= 0 and age < 120 %}
+      {% capture play_url %}https://shopify.com/{{ store_id }}/account/orders/{{ target_id }}{% endcapture %}
+    {% endif %}
+  {% endif %}
+{% endfor %}
+{% if matches == 1 and play_url %}
+  {% for candidate in customer.orders %}
+    {% assign candidate_id = candidate.id | plus: 0 %}
+    {% if candidate_id == target_id %}
+      {% assign purchase = candidate %}
+      {% assign live = candidate.metafields.imen_wheel.remaining.value %}
+      {% assign expires = candidate.metafields.imen_wheel.deadline.value | default: 0 | plus: 0 %}
+      {% if live != nil %}{% assign counter = live | plus: 0 %}{% endif %}
+      {% if candidate.cancelled or counter <= 0 or counter > 152 %}{% assign play_url = nil %}{% endif %}
+      {% if expires > 0 and expires <= current_epoch %}{% assign play_url = nil %}{% endif %}
+      {% break %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
+{% if matches == 1 and play_url and play_url != blank %}
     {% assign locale = purchase.metafields.imen_wheel.locale.value %}
     {% assign direction = 'ltr' %}
     {% case locale %}
@@ -35,8 +71,21 @@
     {% endcase %}
     <div dir="{{ direction }}" lang="{{ locale }}" style="padding:24px;font-family:Arial,sans-serif;color:#172b24">
       <h2>{{ heading }}</h2>
-      <p>{{ purchase.name | escape }} · {{ label }} — <b>{{ counter }}</b></p>
-      <a href="{{ purchase.order_status_url | escape }}" style="display:inline-block;border-radius:8px;padding:14px 28px;background:#116746;color:white">{{ button }}</a>
+      <p>{% if purchase.name != blank and purchase.name %}{{ purchase.name | escape }} · {% endif %}{{ label }} — <b>{{ counter }}</b></p>
+      <a href="{{ play_url | escape }}" style="display:inline-block;border-radius:8px;padding:14px 28px;background:#116746;color:white">{{ button }}</a>
     </div>
-  {% endif %}
-{% endfor %}
+{% else %}
+  <div style="padding:24px;font-family:Arial,sans-serif;color:#172b24">
+    <h2>IMÉN Christmas</h2>
+    <p>Open your order to check your available spins and prizes.</p>
+    <a href="{{ shop.url | escape }}/account/orders">View my orders</a>
+  </div>
+{% endif %}
+</td></tr>
+<tr><td align="center" style="padding:0 20px 24px;font:12px Arial,sans-serif;color:#53635c">
+  {{ shop.name | escape }} · {{ unsubscribe_link }}
+</td></tr>
+</table>
+{{ open_tracking_block }}
+</body>
+</html>

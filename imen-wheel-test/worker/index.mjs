@@ -2,6 +2,7 @@ import {DurableObject} from 'cloudflare:workers';
 import {listPrizes} from './campaign.mjs';
 import {canonicalOrderId, readBody, sessionClaims, validSignature, campaignDates} from './checkout-context.mjs';
 import {Runner} from './tasks.mjs';
+import {checkoutKey} from './checkout-preflight.mjs';
 import {handleDashboard,dashboardRpc} from './dashboard.mjs';
 import {wheelSvg,spinControlSvg} from '../wheel-svg.mjs';
 import {mailPaths} from '../shared/public-assets.mjs';
@@ -13,6 +14,7 @@ const cors = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'
   'Access-Control-Allow-Headers':'Authorization, Content-Type','Cache-Control':'no-store'};
 const json = (data,status=200)=>Response.json(data,{status,headers:cors});
 const topicPaths = new Map([
+  ['/webhooks/checkouts-create','checkouts/create'],['/webhooks/checkouts-update','checkouts/update'],
   ['/webhooks/orders-paid','orders/paid'],['/webhooks/orders-updated','orders/updated'],
   ['/webhooks/orders-cancelled','orders/cancelled'],['/webhooks/refunds-create','refunds/create'],
 ]);
@@ -40,6 +42,9 @@ export class WheelCampaign extends DurableObject {
   async record(event) {
     this.runner.record(event);
     await this.schedule();
+  }
+  async preflight(hint) {
+    this.runner.hints.remember(hint);
   }
   async play(input,sub,action) {
     try { return await this.runner.play(input,sub,action); }
@@ -91,6 +96,12 @@ export async function webhook(request,env,topic) {
   const body = await readBody(request,2*1024*1024);
   if (!await validSignature(env.SHOPIFY_API_SECRET,h('Hmac-Sha256'),body)) return json({error:'Unauthorized'},401);
   const data = JSON.parse(new TextDecoder().decode(body));
+  if (topic === 'checkouts/create' || topic === 'checkouts/update') {
+    const key = await checkoutKey(data?.token);
+    if (key) await object(env).preflight({key,amount:data.subtotal_price,
+      currency:data.currency,updatedAt:Date.parse(data.updated_at)});
+    return json({ok:true});
+  }
   const refund = topic === 'refunds/create';
   if (!refund && data?.test !== (env.ENVIRONMENT==='dev')) return json({ok:true});
   const id = refund && (Number.isSafeInteger(data?.order_id) || typeof data?.order_id === 'string') ?

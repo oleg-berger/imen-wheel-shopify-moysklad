@@ -16,7 +16,7 @@ const mailQuery = (reminder,dev) => `query Wheel${reminder?'Reminder':''}Contact
   ${dev?'':'shop { id myshopifyDomain }'}
   order(id:$id) {
     id email cancelledAt displayFinancialStatus ${dev?'statusPageUrl':''}
-    ${reminder?'customer { defaultEmailAddress { emailAddress marketingState } }':''}
+    ${reminder?'customer { id defaultEmailAddress { emailAddress marketingState } }':''}
   }
 }`;
 export const contactQuery = mailQuery(false,false);

@@ -20,7 +20,7 @@ const statuses = {
   won:'Выигрыш сохранён',adding:'Добавляем в заказ',current:'Добавлено за 0 €',issued:'Код выдан',
   redeemed:'Использован',revoked:'Аннулирован',cancelled:'Отменено',expired:'Срок истёк',
   queued:'В очереди',running:'В процессе',sent:'Отправлено',done:'Выполнено',skipped:'Пропущено',
-  sending:'Отправляется',
+  sending:'Отправляется',handed_off:'Передано в Shopify Flow',
   failed:'Ошибка',uncertain:'Нужна сверка',pending:'Ожидает',scheduled:'Запланировано',absent:'Не выпущен',
 };
 const jobs = {
@@ -229,7 +229,7 @@ function codes(d) {
 }
 
 function problemsTable(d) {
-  const log = d.jobs.filter(j=>['sent','done','skipped'].includes(j.status) && j.events.some(e=>e.error));
+  const log = d.jobs.filter(j=>['sent','done','skipped','handed_off'].includes(j.status) && j.events.some(e=>e.error));
   function list(rows,message) {
     return table(['Заказ','Этап и попытка','Причина','Статус','История повторов',...(d.admin?['Действие']:[])],rows.map(j=>{
       const history = j.events.map(e=>`<div class="win">${d.time(e.at)} ${status(e.status)}${e.error ? small(problem(e)) : ''}</div>`);

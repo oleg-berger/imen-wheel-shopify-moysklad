@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {setImmediate} from 'node:timers/promises';
+import {invitation, invitationImage} from '../extensions/imen-wheel-thank-you/src/invitation.mjs';
 import {
   appUrl, availability, awardStatus, canSpin, nextRefresh, orderLanguage, requestWheel,
-  wheelImage, wheelSession,
+  wheelImage, wheelSession, suggestWheel,
 } from '../extensions/imen-wheel-thank-you/src/order-wheel.mjs';
 import {showcaseReadyMs, wheelOrder} from '../shared/wheel-layout.mjs';
 import {listPrizes} from '../worker/campaign.mjs';
@@ -12,6 +13,7 @@ import {present} from '../worker/engine.mjs';
 import {prizeName} from '../worker/locales.mjs';
 import {mailContent} from '../worker/mail.mjs';
 import {wheelSvg} from '../wheel-svg.mjs';
+import {wheelLanguage} from '../wheel-language.mjs';
 
 const start = Date.UTC(2026, 11, 20);
 const dueAt = start + 180_000;
@@ -26,7 +28,14 @@ const state = (remaining, history = [], now = start) => present({
 }, {dueAt, language}, now);
 const file = path => readFileSync(new URL('../extensions/imen-wheel-thank-you/' + path, import.meta.url), 'utf8');
 
-function session(t, replies) {
+// Shopify supplies the active catalog independently of the extension script.
+function checkoutUi(locale) {
+  const {copy} = wheelLanguage(locale);
+  return orderLanguage(locale, (key, values = {}) =>
+    copy[key].replace(/{{(\w+)}}/g, (_, name) => values[name]));
+}
+
+function session(t, replies, thankYou = false) {
   t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: start});
   const calls = [], views = [];
   const client = wheelSession(async (id, signal) => {
@@ -35,7 +44,7 @@ function session(t, replies) {
     if (response instanceof Error) throw response;
     if (typeof response === 'function') return response(signal);
     return response;
-  }, view => views.push(view));
+  }, view => views.push(view),thankYou);
   t.after(() => client.stop());
   const tick = async ms => { t.mock.timers.tick(ms); await setImmediate(); };
   return {client, calls, views, last: () => views.at(-1), tick};
@@ -48,8 +57,56 @@ test('T17 the only action in the wheel panel is a native spin button below the i
   assert.equal(face.match(/<s-button\b/g)?.length, 1);
   assert.ok(face.indexOf('<s-image') >= 0 && face.indexOf('<s-image') < face.indexOf('onClick={onSpin}'));
   assert.match(face, /inlineSize="auto" loading="eager"/);
-  assert.doesNotMatch(view, /wheel-control\.svg|s-clickable|reloadImage/);
+  assert.doesNotMatch(face, /wheel-control\.svg/);
+  assert.doesNotMatch(face, /s-clickable|reloadImage/);
   assert.equal(new URL(wheelImage('en', 3, null, true)).searchParams.has('reload'), false);
+});
+
+test('Thank you renders a clickable invitation before order confirmation and locks the actual draw', () => {
+  const view = file('src/Wheel.jsx');
+  const panel = view.slice(view.indexOf('function ThankYouPanel'), view.indexOf('function PrizeList'));
+  assert.match(file('src/Checkout.jsx'), /<Preview thankYou/);
+  assert.match(view, /if \(thankYou\) return <ThankYouPanel/);
+  assert.match(view, /<WheelImage[^>]+control="first" disabled onSpin=\{undefined\}/);
+  assert.match(panel, /<s-clickable[^>]*command="--show" commandFor=\{modalId\}/);
+  assert.match(panel, /<s-image[^>]*loading="eager"/);
+  assert.match(panel, /<s-modal id=\{modalId\}/);
+  assert.doesNotMatch(panel, /wheel-control\.svg|useEffect|setTimeout/);
+  assert.equal(checkoutUi('ru').t('giftsLoading'), 'Подождите, подарки загружаются…');
+  assert.doesNotMatch(view, /hint === false/);
+});
+
+test('Thank you ships animated artwork with the first render, with real counts only after confirmation', () => {
+  for (const lang of ['en', 'es', 'de', 'fr', 'ru', 'he']) {
+    const ui = checkoutUi(lang);
+    const pending = invitation(ui, null, false, 'giftsLoading');
+    assert.equal(pending.count, '…');
+    assert.equal(pending.action, ui.t('open'));
+    assert.equal(pending.description, ui.t('pitch'));
+    const ready = invitation(ui, 3, true, '');
+    assert.equal(ready.count, '3');
+    assert.equal(ready.description, ui.t('pitch'));
+    const played = invitation(ui, 0, false, '');
+    assert.equal(played.action, ui.t('view'));
+    assert.equal(played.count, '0');
+    const demo = invitation(ui, '∞', true, '');
+    assert.equal(demo.count, '∞ ' + ui.t('unlimited'));
+    for (const card of [pending, ready, played, demo]) {
+      for (const small of [true, false]) {
+        const src = invitationImage(card, small);
+        assert.ok(src.startsWith('data:image/svg+xml;'));
+        const svg = decodeURIComponent(src.slice(src.indexOf(',') + 1));
+        assert.ok(svg.includes(small ? 'viewBox="0 0 360 222"' : 'viewBox="0 0 588 208"'));
+        assert.ok(svg.includes('direction="' + ui.dir + '"'));
+        assert.ok(svg.includes(card.action));
+        assert.equal(svg.includes('∞'), card === demo);
+        assert.equal((svg.match(/<path /g) || []).length, 8);
+        assert.match(svg, /prefers-reduced-motion:no-preference/);
+        assert.match(svg, /slowOrbit 6s linear infinite/);
+        assert.doesNotMatch(svg, /<image|<script|href=|undefined/);
+      }
+    }
+  }
 });
 
 test('T17 both targets use the same order UI and delegate eligibility to the server', () => {
@@ -61,8 +118,14 @@ test('T17 both targets use the same order UI and delegate eligibility to the ser
     const src = file('src/' + name + '.jsx');
     assert.ok(config.includes('module = "./src/' + name + '.jsx"\ntarget = "' + target + '"'));
     assert.ok(src.includes('shopify.' + orderKey));
-    assert.match(src, /<OrderWheel key={orderId} orderId={orderId} checkoutToken={checkoutToken}/);
-    assert.doesNotMatch(src, /subtotalAmount|currencyCode|\bEUR\b/);
+    if (name === 'Checkout') {
+      assert.match(src, /<OrderWheel orderId={orderId} checkoutToken={checkoutToken} thankYou offer={offer}/);
+      assert.match(src, /suggestWheel\(shopify.cost.subtotalAmount.value,/);
+      assert.doesNotMatch(src, /if \(!orderId/);
+    } else {
+      assert.match(src, /<OrderWheel key={orderId} orderId={orderId} checkoutToken={checkoutToken}/);
+      assert.doesNotMatch(src, /subtotalAmount|currencyCode|\bEUR\b/);
+    }
   }
   const view = file('src/Wheel.jsx');
   assert.match(view, /if \(!remaining && !history.length\) return null/);
@@ -82,11 +145,11 @@ test('T17 the six order locales agree on all 16 names, variants, available count
   const orderUrl = 'https://example.test/orders/123';
   for (const lang of ['ru', 'en', 'de', 'fr', 'es', 'he']) {
     const dict = JSON.parse(file('locales/' + (lang === 'en' ? 'en.default' : lang) + '.json'));
-    const ui = orderLanguage(lang + '-XX', lang === 'en' ? 'he' : 'en');
+    const ui = checkoutUi(lang + '-XX');
     assert.equal(ui.lang, lang);
     assert.equal(ui.dir, lang === 'he' ? 'rtl' : 'ltr');
     for (const n of [0, 1, 17, 152]) assert.equal(ui.t('remaining', {number: n}), dict.remaining.replace('{{number}}', n));
-    for (const key of ['won', 'adding', 'preparing', 'current', 'issued', 'expired', 'redeemed', 'cancelled',
+    for (const key of ['giftsLoading', 'collapse', 'won', 'adding', 'preparing', 'current', 'issued', 'expired', 'redeemed', 'cancelled',
       'revoked', 'failed', 'automatic', 'auto', 'reserved', 'disabled', 'outOfStock', 'shippingRestricted', 'conflict']) {
       assert.ok(ui.t(key).trim(), lang + '/' + key);
     }
@@ -104,9 +167,55 @@ test('T17 the six order locales agree on all 16 names, variants, available count
     assert.ok(message.text.includes(prizeName(first, lang)) && message.text.includes(prizeName(card, lang)));
     assert.ok(message.text.includes(card.code));
   }
-  assert.equal(orderLanguage(undefined, 'he_IL').lang, 'he');
-  assert.equal(orderLanguage('pl', 'he').lang, 'en');
+  assert.equal(checkoutUi('he_IL').lang, 'he');
+  assert.equal(checkoutUi('pl').lang, 'en');
   assert.equal(prizeName(first, 'unsupported'), prizeName(first, 'en'));
+});
+
+test('Thank you can invite before an order exists but only a confirmed game permits a spin', async t=>{
+  for (const [amount,expected] of [[59.99,false],[60,true],[120,true]]) {
+    assert.equal(suggestWheel({amount,currencyCode:'EUR'},start),expected);
+  }
+  assert.equal(suggestWheel({amount:45,currencyCode:'GBP'},start),true);
+  for (const amount of [undefined, null, 0, '0.00']) {
+    assert.equal(suggestWheel({amount,currencyCode:'EUR'},start),true);
+  }
+  assert.equal(suggestWheel(undefined,Date.parse('2026-12-17T22:59:59Z')),false);
+  assert.equal(suggestWheel(undefined,Date.parse('2026-12-31T23:00:00Z')),false);
+  const {vars}=JSON.parse(readFileSync(new URL('../worker/wrangler.jsonc',import.meta.url),'utf8'));
+  assert.ok(file('src/Checkout.jsx').includes("'"+vars.RELEASE_AT+"', '"+vars.DEV_CLOSE+"'"));
+  assert.equal(suggestWheel(undefined,Date.parse('2027-01-02T00:00:00Z'),vars.RELEASE_AT,vars.DEV_CLOSE),true);
+  const {client,last,tick,calls}=session(t,[{pending:true,offer:true},{pending:true},state(2)],true);
+  await client.refresh();
+  assert.equal(last().offer,true);
+  await client.spin();
+  await tick(399);
+  assert.equal(calls.length,1);
+  await tick(1);
+  await client.spin();
+  await tick(600);
+  assert.deepEqual(calls,[undefined,undefined,undefined]);
+  assert.equal(canSpin(last().game),true);
+});
+
+test('Thank you retries initial outages automatically without replaying a draw',async t=>{
+  const {client,last,tick,calls}=session(t,[Error('503'),Error('network'),state(1)],true);
+  await client.refresh();
+  await tick(600);
+  await tick(1500);
+  assert.equal(last().game.remaining,1);
+  assert.deepEqual(calls,[undefined,undefined,undefined]);
+});
+
+test('a missing Admin order stops polling after two minutes, then manual retry still works',async t=>{
+  const {client,last,tick,calls}=session(t,[...Array(18).fill({pending:true}),state(1)],true);
+  await client.refresh();
+  for (const wait of [400,600,1000,1500,2500,4000,...Array(11).fill(10000)]) await tick(wait);
+  assert.equal(last().error,'loadError');
+  await tick(3600000);
+  assert.equal(calls.length,18);
+  await client.refresh();
+  assert.equal(last().game.remaining,1);
 });
 
 test('T17 payment pending is retried and a server no-attempt response stays hidden', async t => {

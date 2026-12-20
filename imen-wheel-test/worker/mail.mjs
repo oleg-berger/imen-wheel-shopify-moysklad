@@ -22,14 +22,35 @@ export function testRecipient(env,email) {
   if (!allowed.includes(email.trim().toLowerCase())) throw fault('EMAIL_CONFIG');
 }
 
-export async function writeCounter(admin,meta,remaining) {
+// Messaging exposes customer.orders rather than Flow's triggering order. Keep
+// just one order visible per customer while a reminder is being rendered.
+// The check and write are synchronous inside the single campaign object.
+export function claimReminder(kv, jobs, meta, customerId, env) {
+  if (!/^gid:\/\/shopify\/Customer\/[1-9]\d*$/.test(customerId)) throw fault('FLOW_CONFIG');
+  const now = Date.now();
+  const key = 'flow:'+meta.orderId;
+  const previous = kv.get(key);
+  if (previous?.customerId && previous.customerId !== customerId) throw fault('FLOW_CONFIG');
+  for (const id of jobs.purchases()) {
+    if (id === meta.orderId) continue;
+    const other = kv.get('flow:'+id);
+    if (other?.customerId === customerId && other.until > now) return {retryAt:other.until};
+  }
+  const until = Math.min(meta.dueAt,now+(env.ENVIRONMENT==='dev'?30_000:120_000));
+  kv.put(key,{customerId,until});
+  return {until};
+}
+
+export async function writeCounter(admin,meta,remaining,until) {
   const fields = Object.entries({
     remaining:['number_integer',String(remaining)],
     deadline:['number_integer',String(Math.floor(meta.dueAt/1000))],
+    notice_until:['number_integer',String(Math.floor((until || 0)/1000))],
     locale:['single_line_text_field',meta.language],
   }).map(([key,[type,value]])=>({ownerId:meta.orderId,namespace:'imen_wheel',key,type,value}));
   const {metafieldsSet:r} = await admin(flowQueries.counter,{fields});
-  if (!r?.metafields?.length || r.userErrors.length) throw fault('FLOW_CONFIG');
+  if (r?.metafields?.length !== fields.length || r.userErrors.length ||
+      fields.some(field=>!r.metafields.some(m=>m.key===field.key))) throw fault('FLOW_CONFIG');
 }
 
 // Shopify Flow's built-in "Metaobject entry created" runs only on creation.
