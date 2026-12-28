@@ -60,13 +60,25 @@ test('Mixed destinations keep the last compatible prizes for each reservation', 
   }
 });
 
-test('A saturated SI/IL reservation leaves the other seven sectors available for lamp-restricted orders', () => {
+test('A saturated SI reservation leaves the other seven sectors available for lamp-restricted orders', () => {
   const db = database();
-  reserve(db, 'IL', 75, {now,shippingCountry:'IL',deadline:now+10});
+  reserve(db, 'SI', 75, {now,shippingCountry:'SI',deadline:now+10});
   const result = reserve(db, 'KZ', 100, {now,shippingCountry:'KZ'});
   assert.equal(result.remaining, 77);
   assert.deepEqual(result.prizes.filter(p=>p.chance>0).map(p=>p.id),
     ['gift-3','gift-4','gift-5','gift-6','gift-7','gift-8','gift-10']);
+  const after = state(db,'KZ',now+10);
+  assert.deepEqual(after.prizes, result.prizes);
+  assert.equal(after.prizes.find(p=>p.skus.includes(lamp)).chance, 0);
+});
+
+test('A saturated IL reservation leaves the other six sectors available for lamp-restricted orders', () => {
+  const db = database();
+  reserve(db, 'IL', 95, {now,shippingCountry:'IL',deadline:now+10});
+  const result = reserve(db, 'KZ', 100, {now,shippingCountry:'KZ'});
+  assert.equal(result.remaining, 57);
+  assert.deepEqual(result.prizes.filter(p=>p.chance>0).map(p=>p.id),
+    ['gift-3','gift-4','gift-5','gift-6','gift-7','gift-10']);
   const after = state(db,'KZ',now+10);
   assert.deepEqual(after.prizes, result.prizes);
   assert.equal(after.prizes.find(p=>p.skus.includes(lamp)).chance, 0);

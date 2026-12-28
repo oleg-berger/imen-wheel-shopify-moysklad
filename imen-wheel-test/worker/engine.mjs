@@ -1,4 +1,5 @@
-import {reserve, reduce, spin, state, updateAward, releaseAward, poolState, configure} from './campaign.mjs';
+import {isShortCode,isWheelCode,newCardCode} from './card-code.mjs';
+import {refill,stockDetails,reserve, reduce, spin, state, updateAward, releaseAward, poolState, configure} from './campaign.mjs';
 import {cost, paid, cancelled, countryOf, fault} from './shopify.mjs';
 import {wheelLanguage} from '../wheel-language.mjs';
 import {wheelOrder} from '../shared/wheel-layout.mjs';
@@ -7,13 +8,15 @@ export const metaKey = id => 'payment:' + id;
 export const ref = (id,awardId) => id + '/' + awardId;
 export const completeAward = a => ['current','issued','redeemed','revoked','cancelled'].includes(a.status);
 const codeKey = code => 'redeem:' + code.toUpperCase();
-const mask = code => code ? '••••-' + code.slice(-4) : null;
+const mask = code => code ? '••••-' + code.slice(isShortCode(code) ? -2 : -4) : null;
 
-export function present(snapshot,meta,now) {
+export function present(snapshot,meta,now,manualOnly=false) {
   if (!snapshot.allocated && !snapshot.history.length) return {attempts:0};
   return {
     allocated:snapshot.allocated, remaining:snapshot.cancelled ? 0 : snapshot.remaining,
-    conflict:snapshot.conflict, automatic:now >= meta.dueAt, automaticAt:meta.dueAt, language:meta.language,
+    conflict:snapshot.conflict, automatic:!manualOnly && now >= meta.dueAt,
+    // Omit the timestamp: the existing client treats null as already expired.
+    automaticAt:manualOnly ? undefined : meta.dueAt, language:meta.language,
     prizes:wheelOrder.map(i=>snapshot.prizes[i]),
     history:snapshot.history.map(a=>({
       id:a.id, sector:a.sector, prizeId:a.prizeId, kind:a.kind, label:a.label, sku:a.sku,
@@ -32,6 +35,14 @@ export class Engine {
     this.env = env;
   }
   meta(id) { return this.kv.get(metaKey(id)); }
+  // Only a server-side marker on this specific timer can waive its deadline.
+  // Never infer an exception from a skipped job (also used after a draw/refund).
+  manualOnly(id) {
+    if (this.env.ENVIRONMENT !== 'production') return false;
+    const job = this.jobs.get('auto/'+id);
+    return job?.type === 'auto' && job.orderId === id &&
+      job.payload === JSON.stringify({manualOnly:id});
+  }
   read(id) { return state(this.kv,id); }
   award(id,awardId) { return this.read(id).history.find(a=>a.id === awardId); }
   notify(key,type,id,data={}) {
@@ -44,7 +55,7 @@ export class Engine {
   }
   redeem(order) {
     for (const code of order.discountCodes || []) {
-      if (!/^IMEN-[A-F0-9]{32}$/i.test(code)) continue;
+      if (!isWheelCode(code)) continue;
       const source = this.kv.get(codeKey(code));
       if (!source || source.id === order.id) continue;
       const {id,awardId} = source;
@@ -158,12 +169,18 @@ export class Engine {
     const expected = 'wheel-spin-' + (before.history.length+1);
     if (before.history.some(a=>a.id===requestId)) return before;
     if (before.conflict || before.cancelled || before.pending || !before.remaining ||
-        requestId !== expected || (mode === 'auto') !== (now >= before.deadline)) return before;
-    const next = spin(this.kv,id,requestId,now,mode);
+        requestId !== expected || (mode === 'auto') !== (now >= before.deadline && !this.manualOnly(id))) return before;
+    // The private migration persisted both the payment and the order-specific
+    // timer in one transaction. No customer identifier belongs in the bundle.
+    const next = spin(this.kv,id,requestId,now,mode,orderId=>{
+      const payment = this.meta(orderId);
+      return payment?.orderId === orderId && Number.isSafeInteger(payment.bonusGrantedAt) &&
+        this.manualOnly(orderId);
+    });
     const award = next.history.at(-1);
     if (award?.id !== requestId) throw fault('DRAW_MISMATCH');
     if (award.kind === 'card') {
-      const code = 'IMEN-' + crypto.randomUUID().replaceAll('-','').toUpperCase();
+      const code = newCardCode(candidate => this.kv.get(codeKey(candidate)));
       updateAward(this.kv,id,requestId,{code});
       this.kv.put(codeKey(code),{id,awardId:requestId});
     }
@@ -180,13 +197,14 @@ export class Engine {
     const orders = this.jobs.purchases().map(id=>{
       const meta = this.meta(id);
       const {remaining,allocated,cancelled,conflict,history} = this.read(id);
-      return {...meta,remaining,allocated,cancelled,conflict,reminder:this.jobs.get('reminder/'+id)?.status || 'skipped',
+      return {...meta,...(this.manualOnly(id) ? {manualOnly:true} : {}),
+        remaining,allocated,cancelled,conflict,reminder:this.jobs.get('reminder/'+id)?.status || 'skipped',
         history:history.map(a=>({...a,code:mask(a.code)}))};
     });
     const pool = poolState(this.kv);
     const dates = this.kv.get('dates') ?? {};
-    return {...dates,jobs,orders,pool:{...pool,closed:pool.closed || Date.now() >= dates.close},
-      groups:{DE:pool.prizes,SI:poolState(this.kv,'SI').prizes,GB:poolState(this.kv,'GB').prizes}};
+    return {...dates,jobs,orders,pool:{...pool,inventoryError:!!this.kv.get('inventoryError'),closed:pool.closed || Date.now() >= dates.close},
+      groups:{DE:pool.prizes,SI:poolState(this.kv,'SI').prizes,IL:poolState(this.kv,'IL').prizes,GB:poolState(this.kv,'GB').prizes}};
   }
   final(now=Date.now()) {
     const pool = poolState(this.kv);
@@ -202,8 +220,30 @@ export class Engine {
       gifts:awards.filter(a=>a.kind==='gift' && !a.released).length,cards:awards.filter(a=>a.kind==='card').length,
       errors:jobs.filter(j=>j.error || j.tries).length});
   }
-  mutate(action) {
+  mutate(action,supply) {
     const {type,sector,remaining,disabled,jobId} = action;
+    if (type === 'refill') {
+      if (Date.now() >= this.kv.get('dates')?.close) throw fault('CAMPAIGN_CLOSED');
+      const before = stockDetails(this.kv,sector);
+      const after = refill(this.kv,action,supply);
+      const summary = row=>({sector,remaining:row.remaining,limit:row.limit,
+        stockLines:row.lines.map(l=>l.sku+' × '+l.allocated+' (запас '+l.safety+')').join(', ') || '—'});
+      return {before:summary(before),after:summary(after)};
+    }
+    if (type==='stock' && this.env.INVENTORY_LOCATION_ID && remaining>stockDetails(this.kv,sector).remaining)
+      throw fault('STOCK_LIMIT');
+    if (type === 'confirmCancellation') {
+      const job=this.jobs.get(jobId);
+      if (job?.type!=='returnGift' || job.status!=='failed' || job.error!=='CANCEL_REVIEW') throw fault('RETRY_DENIED');
+      const {orderId:id,awardId}=job;
+      const award=this.award(id,awardId);
+      if (!this.read(id).cancelled || award?.kind!=='gift' || award.status!=='current' || award.released)
+        throw fault('RETRY_DENIED');
+      updateAward(this.kv,id,awardId,{status:'cancelled'});
+      releaseAward(this.kv,id,awardId);
+      this.jobs.change(job,'done');
+      return {before:'current',after:'returned'};
+    }
     if (type === 'checkGift') {
       const job=this.jobs.get(jobId);
       if (job?.type!=='delivery' || job.status!=='done') throw fault('RETRY_DENIED');
@@ -235,9 +275,29 @@ export class Engine {
       return {before:pool.free,after:poolState(this.kv).free};
     }
     if (type === 'resume' && Date.now() >= this.kv.get('dates')?.close) throw fault('CAMPAIGN_CLOSED');
-    const summarize = p=>type === 'stock' ? {sector,remaining:p.prizes[sector].remaining,disabled:p.prizes[sector].disabled} : p.paused;
-    if (!['pause','resume','stock'].includes(type)) throw fault('FORBIDDEN');
-    const change = type === 'stock' ? {sector,...(remaining!=null?{remaining}:{}),...(disabled!=null?{disabled}:{})} : {paused:type==='pause'};
+    if (!['pause','resume','stock','restoreOdds'].includes(type)) throw fault('FORBIDDEN');
+    const {oddsRevision,locked,percent} = action;
+    const summarize = p => {
+      if (type === 'pause' || type === 'resume') return p.paused;
+      const result = {};
+      if (type === 'stock') {
+        const row = p.prizes[sector];
+        Object.assign(result,{sector,remaining:row.remaining,disabled:row.disabled});
+      }
+      if (oddsRevision !== undefined) {
+        result.odds = p.prizes.map(row =>
+          (row.sector+1)+'. '+row.baseChance.toFixed(5)+'%'+(row.locked?' 🔒':'')).join(' · ');
+      }
+      return result;
+    };
+    let change = {paused:type==='pause'};
+    if (type === 'restoreOdds') change = {restoreOdds:true,oddsRevision};
+    if (type === 'stock') {
+      change = {sector};
+      if (remaining !== undefined) change.remaining = remaining;
+      if (disabled !== undefined) change.disabled = disabled;
+      if (oddsRevision !== undefined) Object.assign(change,{oddsRevision,locked,percent});
+    }
     configure(this.kv,change);
     const after = poolState(this.kv);
     this.thresholds(pool.free,after.free);

@@ -90,13 +90,13 @@ function masked(code) {
 // Whitelist the presentation fields here, including for direct JSON readers.
 function snapshot({pool,groups,start,close,timezone,orders,jobs}) {
   const prizes = rows => rows.map(p => only(p,'sector','label','kind','skus','amount','remaining','limit',
-    'disabled','reason','baseChance','chance','won','drawn'));
+    'disabled','reason','locked','baseChance','chance','won','drawn'));
   return {
     start,close,timezone,
-    pool:{...only(pool,'free','reserved','paused','closed'),prizes:prizes(pool.prizes)},
-    groups:{DE:prizes(groups.DE),SI:prizes(groups.SI),GB:prizes(groups.GB)},
+    pool:{...only(pool,'inventoryError','shortage','stockRevision','oddsRevision','free','reserved','paused','closed'),prizes:prizes(pool.prizes)},
+    groups:{DE:prizes(groups.DE),SI:prizes(groups.SI),IL:prizes(groups.IL),GB:prizes(groups.GB)},
     orders:orders.map(order => ({
-      ...only(order,'orderId','name','country','currency','amount','cents','currentCents','entitled','paidAt','dueAt',
+      ...only(order,'orderId','name','country','currency','amount','cents','currentCents','entitled','paidAt','dueAt','manualOnly',
         'remindAt','reminder','remaining','allocated','cancelled','conflict','simulated'),
       history:order.history.map(award => ({
         ...only(award,'id','label','kind','amount','sku','status','mode','createdAt','expiresAt','variantLabel','released'),
@@ -117,13 +117,23 @@ function validChange(action) {
   switch (type) {
     case 'pause': case 'resume': case 'reset':
       return fields();
-    case 'checkGift': case 'retry':
+    case 'confirmCancellation': case 'checkGift': case 'retry':
       return fields('jobId') && typeof jobId === 'string' && !!jobId && jobId.length <= 512;
-    case 'stock':
-      return fields('sector','remaining','disabled') && Number.isInteger(sector) && sector >= 0 && sector < 16 &&
-        (remaining !== undefined || disabled !== undefined) &&
+    case 'refill':
+      return fields('sector','revision','items') && Number.isSafeInteger(action.revision) &&
+        Number.isInteger(sector) && sector>=0 && sector<16 && Array.isArray(action.items) &&
+        action.items.length<=5 && action.items.every(item=>item && Object.keys(item).every(k=>['sku','add','safety'].includes(k)));
+    case 'restoreOdds':
+      return fields('oddsRevision') && Number.isSafeInteger(action.oddsRevision);
+    case 'stock': {
+      const edit = 'oddsRevision' in action;
+      return fields('sector','remaining','disabled',...(edit ? ['oddsRevision','locked','percent'] : [])) &&
+        (!edit || (Number.isSafeInteger(action.oddsRevision) && typeof action.locked === 'boolean' &&
+          (!('percent' in action) || Number.isFinite(action.percent)))) && Number.isInteger(sector) && sector >= 0 && sector < 16 &&
+        (edit || remaining !== undefined || disabled !== undefined) &&
         (disabled === undefined || typeof disabled === 'boolean') &&
-        (remaining === undefined || (Number.isInteger(remaining) && remaining >= 0 && remaining <= 152));
+        (remaining === undefined || (Number.isInteger(remaining) && remaining >= 0 && remaining <= 100000));
+    }
     case 'access':
       return fields('email','enabled') && !!mailbox(email) && typeof enabled === 'boolean';
     default:
@@ -133,7 +143,7 @@ function validChange(action) {
 
 // Called synchronously inside the campaign's transactionSync. Validation returns
 // before any writes. Exceptions after that point must escape for SQLite rollback.
-export function dashboardRpc({kv,env,identity,action,view,mutate}) {
+export function dashboardRpc({kv,env,identity,action,view,mutate,authorizeOnly=false}) {
   const environment = env.ENVIRONMENT;
   const admins = [...new Set((env.DASHBOARD_ADMIN || '').split(',').map(mailbox))];
   const actor = mailbox(identity);
@@ -162,7 +172,9 @@ export function dashboardRpc({kv,env,identity,action,view,mutate}) {
     return data;
   }
   if (!isAdmin || (action.type === 'reset' && environment !== 'dev')) return denied;
+  if (authorizeOnly && action.type==='stockQuote') return Number.isInteger(action.sector) && action.sector>=0 && action.sector<16 ? {ok:true} : invalid;
   if (!validChange(action)) return invalid;
+  if (authorizeOnly) return {ok:true};
   const {type,reason} = action;
   const entry = {actor,at:Date.now(),type,reason:reason.trim()};
   let change;
@@ -175,13 +187,13 @@ export function dashboardRpc({kv,env,identity,action,view,mutate}) {
     change = {before,after:action.enabled};
     kv.put(prefix + 'disabled',action.enabled ? disabled.filter(v => v !== email) : [...disabled,email]);
   } else {
-    if (type === 'checkGift') entry.jobId = action.jobId;
+    if (type === 'checkGift' || type === 'confirmCancellation') entry.jobId = action.jobId;
     if (type === 'retry') {
       const job = view().jobs.find(job => job.id === action.jobId);
       if (job?.status !== 'failed') return conflict;
       entry.jobId = action.jobId;
     }
-    if (type === 'stock') entry.sector = action.sector;
+    if (type === 'stock' || type === 'refill') entry.sector = action.sector;
     if (type === 'pause' || type === 'resume') {
       const {pool,start,close} = view();
       if (pool.closed || !(entry.at >= start && entry.at < close) || Boolean(pool.paused) === (type === 'pause')) return conflict;

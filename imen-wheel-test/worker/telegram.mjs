@@ -17,6 +17,14 @@ export function telegramText(env,event,meta) {
       'https://' + env.SHOP_DOMAIN + '/admin/orders/' + id);
   }
   switch (event.type) {
+    case 'inventoryError':
+      lines.push('Не удалось проверить склад Shopify. Проверьте подключение и право read_inventory.');
+      break;
+    case 'inventory':
+      lines.push('Остаток призов уменьшен по данным Shopify',
+        ...event.cuts.map(c=>c.sku+' · −'+c.removed),
+        event.blocked ? 'Не хватает призов для резервов. Приём и розыгрыш приостановлены. Пополните фонд.' : 'Проверьте остатки в разделе «Призы».');
+      break;
     case 'limit':
       lines.push(({38:'Осталось около 25%',15:'Осталось около 10%',5:'Последние 5 попыток',0:'Свободных попыток больше нет'})[event.threshold],
         'Свободно сейчас — ' + event.left);

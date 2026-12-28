@@ -2,11 +2,14 @@ import {Engine, completeAward, ref, present} from './engine.mjs';
 import {orderQuery,mailContact,fault,paid,checkShop,Shopify} from './shopify.mjs';
 import {customerOwnsOrder} from './checkout-context.mjs';
 import {checkoutKey, CheckoutHints} from './checkout-preflight.mjs';
-import {updateAward,releaseAward} from './campaign.mjs';
+import {readInventory} from './inventory.mjs';
+import {stockDetails,reconcileSupply,updateAward,releaseAward} from './campaign.mjs';
 import {deliverGift,issueCard,revokeCard,verifyGiftReturn} from './rewards.mjs';
 import {mailContent,writeCounter,handoff,optedIn,testRecipient,claimReminder} from './mail.mjs';
 import {telegram,telegramText} from './telegram.mjs';
 import {Jobs} from './jobs.mjs';
+import {routeGiftSummary} from './summary-flow.mjs';
+import {canSendOrderNotice,orderNotice} from './order-notice.mjs';
 import {gmail,reminderContent} from './gmail.mjs';
 
 export class Runner {
@@ -36,6 +39,40 @@ export class Runner {
       if (this.locks.get(id) === lock) this.locks.delete(id);
       release();
     }
+  }
+
+  async refreshStock() {
+    if (!this.env.INVENTORY_LOCATION_ID) return;
+    return this.serial('inventory',async()=>{
+      const revision = stockDetails(this.kv,0).revision;
+      const rows = await readInventory(this.admin,this.env.INVENTORY_LOCATION_ID);
+      return this.transaction(()=>{
+        if (stockDetails(this.kv,0).revision!==revision) throw fault('INVENTORY_CHANGED');
+        this.accountPending(rows);
+        const result = reconcileSupply(this.kv,rows);
+        this.kv.delete('inventoryError');
+        if (result.cuts.length) this.engine.notify('stock-'+result.revision,'inventory',null,result);
+        return result;
+      });
+    });
+  }
+
+  accountPending(rows) {
+    // A prize leaves the wheel immediately, but Shopify deducts it only at order edit commit.
+    for (const id of this.jobs.purchases()) {
+      for (const a of this.kv.get('wheel:v4:order:'+id)?.history ?? []) {
+        if (a.kind==='gift' && !completeAward(a) && rows[a.sku]) {
+          rows[a.sku].pending = (rows[a.sku].pending ?? 0)+1;
+        }
+      }
+    }
+  }
+
+  async checkDelivery(sku,variantId,sector) {
+    if (!this.env.INVENTORY_LOCATION_ID) return;
+    const rows = await readInventory(this.admin,this.env.INVENTORY_LOCATION_ID);
+    const safety = stockDetails(this.kv,sector).lines.find(line=>line.sku===sku)?.safety;
+    if (rows[sku]?.variantId!==variantId || !((rows[sku]?.available ?? 0)>safety)) throw fault('INVENTORY_SHORTAGE');
   }
 
   async inspect(id) {
@@ -73,11 +110,12 @@ export class Runner {
         const recent = Date.parse(order.createdAt) >= Math.max(dates.start,now-120000) && now < dates.close;
         return pending || (recent && !this.jobs.get('sync/paid/'+id)) ? {pending:true} : {attempts:0};
       }
+      if (action==='spin' && !this.engine.award(id,requestId)) await this.refreshStock();
       return this.transaction(()=>{
         let snapshot = this.engine.sync(order,dates,null,now);
         if (snapshot.pending) return {pending:true};
         if (action === 'spin') snapshot = this.engine.draw(id,requestId,'manual',now);
-        return present(snapshot,this.engine.meta(id),now);
+        return present(snapshot,this.engine.meta(id),now,this.engine.manualOnly(id));
       });
     });
   }
@@ -121,6 +159,7 @@ export class Runner {
   async execute(job) {
     const {orderId:id,type,awardId} = job;
     const {engine,admin,kv,env} = this;
+    if (type === 'auto' && engine.manualOnly(id)) return 'skipped';
     const sending = ()=>this.jobs.change(job,'sending');
     if (type === 'telegram') {
       const meta = id && (engine.meta(id) || {orderId:id});
@@ -153,6 +192,7 @@ export class Runner {
       });
     }
     const payment = type === 'sync' ? JSON.parse(job.payload).paidAt : null;
+    if (payment && !engine.meta(id)) await this.refreshStock();
     let snapshot = this.transaction(()=>engine.sync(order,dates,payment));
     if (!snapshot) return 'skipped';
     const meta = engine.meta(id);
@@ -188,16 +228,25 @@ export class Runner {
           if (snapshot.pending || snapshot.conflict) throw fault(snapshot.pending?'COUNTRY_UNKNOWN':'COUNTRY_CONFLICT');
           if (!snapshot.remaining || snapshot.cancelled) break;
         }
+        await this.refreshStock();
         snapshot = this.transaction(()=>engine.draw(id,'wheel-spin-'+(snapshot.history.length+1),'auto'));
       }
       return snapshot.remaining ? 'wait' : 'done';
     }
-    if (type === 'delivery') return this.deliver(job,order,snapshot);
+    if (type === 'delivery') return env.INVENTORY_LOCATION_ID ?
+      this.serial('inventory',()=>this.deliver(job,order,snapshot)) : this.deliver(job,order,snapshot);
     if (type === 'reminder' && (!snapshot.remaining || Date.now() >= meta.dueAt)) return 'skipped';
     const contact = await mailContact(admin,env,id,type === 'reminder');
     if (!contact || !paid(contact) || !contact.email) return 'skipped';
     if (type === 'reminder') {
-      if (!optedIn(contact)) return 'skipped';
+      if (!optedIn(contact)) {
+        if (!canSendOrderNotice(env,order,contact) || engine.manualOnly(id)) return 'skipped';
+        // A previous attempt may already have reached Shopify Flow.
+        if (kv.get('flow:'+id)) return 'skipped';
+        if (Date.now() < meta.remindAt) return {retryAt:meta.remindAt};
+        const notice=orderNotice(snapshot.remaining,contact.statusPageUrl,meta);
+        return gmail(env,contact.email,notice,sending,meta.dueAt);
+      }
       testRecipient(env,contact.email);
       if (Date.now() < meta.remindAt) return {retryAt:meta.remindAt};
       const provider = env.REMINDER_PROVIDER ?? (env.MAIL_PROVIDER === 'gmail' ? 'gmail' : 'shopify');
@@ -221,6 +270,10 @@ export class Runner {
     if (!['receipt','summary'].includes(type)) throw fault('INVALID_JOB');
     const message = mailContent(snapshot,awardId,contact.statusPageUrl,meta.language);
     if (!message) return 'skipped';
+    if (type === 'summary') {
+      const result = await routeGiftSummary(this,order,contact,snapshot,meta);
+      if (result) return result;
+    }
     if (env.MAIL_PROVIDER === 'gmail') return gmail(env,contact.email,message,sending);
     testRecipient(env,contact.email);
     if (!env.MAIL_FROM || !env.EMAIL) throw fault('EMAIL_CONFIG');
@@ -240,6 +293,7 @@ export class Runner {
     if (award.kind === 'gift') {
       const key = 'edit:'+ref(id,awardId);
       const {variantId} = await deliverGift({admin,orderId:id,env,award,country:snapshot.shippingCountry,
+        checkInventory:variantId=>this.checkDelivery(award.sku,variantId,award.sector),
         state:kv.get(key),checkpoint:async state=>{ kv.put(key,state); }});
       this.transaction(()=>{
         updateAward(kv,id,awardId,{status:'current',variantId});

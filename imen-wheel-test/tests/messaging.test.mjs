@@ -134,6 +134,6 @@ test('release keeps both checkout events and enables metaobjects only on explici
     assert.equal(toml.includes('write_metaobjects'),!!reminders);
     assert.equal(toml.includes('[metaobjects.app.imen_wheel_reminder]'),!!reminders);
     assert.doesNotMatch(toml,/app_proxy|direct-beauty/);
-    assert.equal(toml.match(/https:\/\/example.test\/webhooks\//g).length,6);
+    assert.equal(toml.match(/https:\/\/example.test\/webhooks\//g).length,7);
   }
 });

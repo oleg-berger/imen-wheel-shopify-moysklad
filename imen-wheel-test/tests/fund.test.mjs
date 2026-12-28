@@ -108,11 +108,11 @@ test('disabled, shipping-restricted and sold-out shares never count the same sec
   assert.equal(prizes[0].reason, 'disabled');
   assert.equal(prizes[1].reason, 'sold-out');
   assert.equal(prizes[3].reason, 'shipping-restricted');
-  const available = [8, 10, 11, 12, 13, 14, 15];
+  const available = [7, 8, 10, 11, 12, 13, 14, 15];
   for (const p of prizes) {
-    // 77 chemical units plus one disabled sector of 2 shared across 7.
+    // 57 restricted units plus one disabled sector of 2 shared across 8.
     // The depleted pedicure lamp's entire share transfers to the first card.
-    const expected = available.includes(p.sector) ? p.limit + 79/7 + (p.sector === 11 ? 1 : 0) : 0;
+    const expected = available.includes(p.sector) ? p.limit + 59/8 + (p.sector === 11 ? 1 : 0) : 0;
     closeTo(p.chance, 100 * expected / 152);
     closeTo(p.baseChance, 100 * p.limit / 152);
   }

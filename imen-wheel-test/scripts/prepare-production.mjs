@@ -23,9 +23,19 @@ export function productionConfig(target, source) {
   verify(clientId === null || (typeof clientId === 'string' && /^[a-f0-9]{32}$/.test(clientId) &&
     !/^0+$/.test(clientId) && clientId !== source.vars.SHOPIFY_API_KEY), 'client ID');
   verify([undefined,'gmail','shopify'].includes(target.reminders),'reminder provider');
+  verify(target.giftSummaries===undefined ||
+    (target.giftSummaries==='shopify' && target.reminders==='shopify'),'gift summary provider');
   const vars = {ENVIRONMENT:'production',SHOP_DOMAIN:shop,SHOP_TIMEZONE:timezone,
     RELEASE_AT:releaseAt,MAIL_PROVIDER:'gmail',REMINDER_PROVIDER:target.reminders ?? 'gmail',
     FLOW_ENABLED:String(target.reminders==='shopify')};
+  if (target.inventoryLocationId!==undefined) {
+    verify(typeof target.inventoryLocationId==='string' && /^[1-9]\d{0,19}$/.test(target.inventoryLocationId),'inventory location');
+    vars.INVENTORY_LOCATION_ID=target.inventoryLocationId;
+  }
+  if (target.giftSummaries==='shopify') vars.GIFT_SUMMARY_PROVIDER='shopify';
+  verify(target.orderNotice===undefined ||
+    (target.orderNotice==='gmail' && target.reminders==='shopify'),'order notice provider');
+  if (target.orderNotice==='gmail') vars.ORDER_NOTICE_PROVIDER='gmail';
   const dates = campaignDates(timezone,vars);
   verify(/^2026-12-(1[89]|2\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\+01:00$/.test(releaseAt) &&
     Date.parse(releaseAt)===dates.start && dates.start<dates.close,'release time');
@@ -52,7 +62,7 @@ export function appSettings(original,worker,{target,source,oldUrl,origin,title})
     toml.includes('[metaobjects.app.imen_wheel_reminder]')===messaging &&
     toml.includes('client_id = "'+(target.clientId || 'CLIENT_ID_REQUIRED')+'"'),'Shopify settings');
   const hooks = [...toml.matchAll(/topics = \["([^"]+)"\]\s+uri = "([^"]+)"/g)];
-  const required = new Set(['orders/paid','orders/updated','orders/cancelled','refunds/create','checkouts/create','checkouts/update']);
+  const required = new Set(['inventory_levels/update','orders/paid','orders/updated','orders/cancelled','refunds/create','checkouts/create','checkouts/update']);
   verify(hooks.length===required.size && hooks.every(([,topic,uri])=> required.delete(topic) &&
     uri.startsWith(origin+'/webhooks/') && worker.includes("['"+uri.slice(origin.length)+"','"+topic+"']")),'webhooks');
   return toml;
@@ -88,7 +98,9 @@ function prepare(configPath,output) {
     renameSync(join(dest,'worker/wrangler.jsonc'),join(dest,'worker/draft.jsonc'));
   }
   write(target.clientId?'worker/wrangler.jsonc':'worker/draft.jsonc',JSON.stringify(config,null,2));
-  write('shopify.app.toml'+(target.clientId?'':'.in'),toml);
+  const gifts=target.giftSummaries==='shopify';
+  write('shopify.app.toml'+(target.clientId?'':'.in'),gifts ? toml.trimEnd()+'\n'+get('notifications/gifts.toml').trimEnd() : toml);
+  if (gifts) write('notifications/gift-summary.liquid',get('notifications/gift-summary.liquid').replaceAll(oldUrl,origin).trimEnd());
   write(extension+'/src/Wheel.jsx',jsx.trimEnd());
   write(extension+'/src/Checkout.jsx',checkout.replace(devDates,"'"+target.releaseAt+"', '2027-01-01T00:00:00+01:00'").trimEnd());
   write(extension+'/shopify.extension.toml',get(extension+'/shopify.extension.toml').replace('IMEN Wheel Test',title).trimEnd());

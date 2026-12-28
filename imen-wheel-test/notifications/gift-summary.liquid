@@ -1,0 +1,82 @@
+<!doctype html><html><head><meta charset="utf-8"><title>IMÉN Christmas</title><meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>@media(max-width:480px){.pad{padding:22px 16px!important}.headline{font-size:29px!important}.outer{padding:10px 7px!important}.art{padding:10px 10px 0!important}.banner{border-radius:19px!important}.panel{border-radius:26px!important}.voucher{font-size:13px}}@media(max-width:360px){.voucher{max-width:21ch;font-size:15px}}</style></head>
+  <body style="margin:0;background:#eef1ee;color:#101e1c;font-family:Arial,sans-serif">
+{% assign im_now = 'now' | date: '%s' | plus: 0 %}
+{% assign im_hits = 0 %}
+{% assign im_alphabet = 'abcdefghijklmnopq' %}
+{% assign im_valid = false %}
+{% assign im_kind = 'gift' %}
+{% assign im_shop = shop.id | plus: 0 %}
+{% assign im_buyer = customer.id | plus: 0 %}
+{% for im_tag in customer.tags %}
+  {% assign im_parts = im_tag | split: '-' %}
+  {% if im_parts.first == 'imengifts26' and im_parts.size == 4 %}
+    {% assign im_meta = im_parts[2] | split: '_' %}
+    {% assign im_id = im_parts[1] | plus: 0 | floor %}
+    {% assign im_owner = im_meta[0] | plus: 0 | floor %}
+    {% assign im_stamp = im_parts[3] | plus: 0 | floor %}
+    {% assign im_age = im_now | minus: im_stamp %}
+    {% capture im_exact %}imengifts26-{{ im_id }}-{{ im_owner }}_{{ im_meta[1] }}_{{ im_meta[2] }}-{{ im_stamp }}{% endcapture %}
+    {% if im_age >= 0 and im_age < 180 and im_id > 0 and im_owner == im_buyer and im_owner > 0 and im_shop > 0 and im_tag == im_exact %}
+      {% assign im_hits = im_hits | plus: 1 %}
+      {% assign im_lang = im_meta[1] %}
+      {% assign im_list = im_meta[2] | split: '' %}
+      {% assign im_order = im_id %}
+    {% endif %}
+  {% endif %}
+{% endfor %}
+{% if im_hits == 1 and im_list.size > 0 and im_list.size <= 50 %}
+  {% assign im_valid = true %}
+  {% for im_char in im_list %}{% unless im_alphabet contains im_char %}{% assign im_valid = false %}{% endunless %}{% endfor %}
+{% endif %}
+{% case im_lang %}
+{% when 'ru' %}
+{% assign im_overline = "Рождественское колесо" %}{% assign im_title = "Ваши подарки" %}{% assign im_intro = "Мы разыграли оставшиеся попытки за вас. Вот все подарки, которые вы получили за этот заказ." %}{% assign im_closing = "С Рождеством!" %}{% assign im_team = "Команда IMÉN" %}{% assign im_cta = "Открыть заказ" %}{% assign im_status = "Добавлено за 0 €" %}
+{% assign im_catalog = "Лампа для маникюра IMÉN PLUS Sensor Control|Лампа для педикюра IMÉN|Набор гель-лаков Cat Eye · Bengal|Набор гель-лаков Cat Eye · British Shorthair|Набор гель-лаков Cat Eye · Maine Coon|Набор гель-лаков Cat Eye · Ragdoll|Набор гель-лаков Cat Eye · Scottish Fold|Набор билдер-гелей Color Collection · I|Набор билдер-гелей Color Collection · II|Набор билдер-гелей Color Collection · III|Набор гель-лаков Christmas Glitter|Топ IMÉN Shine|Билдер-гель IMÉN Pink 56 г|Формы Imenka Matryoshka French|Бафы IMÉN 180/180|Каучуковая база IMÉN|Пилки IMÉN 100/180" | split: "|" %}
+{% when 'es' %}
+{% assign im_overline = "Ruleta de Navidad" %}{% assign im_title = "Tus regalos" %}{% assign im_intro = "Hemos girado la ruleta por ti. Aquí tienes todos los regalos de tu pedido, incluidos los que ganaste al jugar." %}{% assign im_closing = "¡Feliz Navidad!" %}{% assign im_team = "El equipo de IMÉN" %}{% assign im_cta = "Ver pedido" %}{% assign im_status = "Añadido por 0 €" %}
+{% assign im_catalog = "Lámpara de manicura IMÉN PLUS Sensor Control|Lámpara de pedicura IMÉN|Set de esmaltes en gel Cat Eye · Bengal|Set de esmaltes en gel Cat Eye · British Shorthair|Set de esmaltes en gel Cat Eye · Maine Coon|Set de esmaltes en gel Cat Eye · Ragdoll|Set de esmaltes en gel Cat Eye · Scottish Fold|Geles de construcción Color Collection · I|Geles de construcción Color Collection · II|Geles de construcción Color Collection · III|Set de esmaltes en gel Christmas Glitter|Top coat IMÉN Shine|Gel de construcción IMÉN Pink 56 g|Moldes French Imenka Matryoshka|Pulidores de uñas IMÉN 180/180|Base de caucho IMÉN|Limas de uñas IMÉN 100/180" | split: "|" %}
+{% when 'de' %}
+{% assign im_overline = "Weihnachtsglücksrad" %}{% assign im_title = "Deine Geschenke" %}{% assign im_intro = "Wir haben für dich gedreht. Hier findest du alle Geschenke, auch die, die du selbst gewonnen hast." %}{% assign im_closing = "Frohe Weihnachten!" %}{% assign im_team = "Dein IMÉN Team" %}{% assign im_cta = "Bestellung ansehen" %}{% assign im_status = "Für 0 € hinzugefügt" %}
+{% assign im_catalog = "IMÉN PLUS Sensor Control Manikürelampe|IMÉN Pedikürelampe|Cat Eye Gellack-Set · Bengal|Cat Eye Gellack-Set · British Shorthair|Cat Eye Gellack-Set · Maine Coon|Cat Eye Gellack-Set · Ragdoll|Cat Eye Gellack-Set · Scottish Fold|Color Collection Aufbaugel-Set · I|Color Collection Aufbaugel-Set · II|Color Collection Aufbaugel-Set · III|Christmas Glitter Gellack-Set|IMÉN Shine Versiegelung|IMÉN Pink Aufbaugel 56 g|Imenka Matryoshka French-Schablonen|IMÉN Nagelbuffer 180/180|IMÉN Rubber Base|IMÉN Nagelfeilen 100/180" | split: "|" %}
+{% when 'fr' %}
+{% assign im_overline = "Roue de Noël" %}{% assign im_title = "Vos cadeaux" %}{% assign im_intro = "Nous avons tourné la roue pour vous. Voici tous vos cadeaux, y compris ceux que vous avez gagnés vous-même." %}{% assign im_closing = "Joyeux Noël !" %}{% assign im_team = "L’équipe IMÉN" %}{% assign im_cta = "Voir la commande" %}{% assign im_status = "Ajouté à 0 €" %}
+{% assign im_catalog = "Lampe manucure IMÉN PLUS Sensor Control|Lampe de pédicure IMÉN|Coffret de vernis gel Cat Eye · Bengal|Coffret de vernis gel Cat Eye · British Shorthair|Coffret de vernis gel Cat Eye · Maine Coon|Coffret de vernis gel Cat Eye · Ragdoll|Coffret de vernis gel Cat Eye · Scottish Fold|Gels de construction Color Collection · I|Gels de construction Color Collection · II|Gels de construction Color Collection · III|Coffret de vernis gel Christmas Glitter|Top coat IMÉN Shine|Gel de construction IMÉN Pink 56 g|Chablons French Imenka Matryoshka|Blocs polissoirs IMÉN 180/180|Base en caoutchouc IMÉN|Limes à ongles IMÉN 100/180" | split: "|" %}
+{% when 'he' %}
+{% assign im_overline = "גלגל חג המולד" %}{% assign im_title = "המתנות שלך" %}{% assign im_intro = "סובבנו עבורך את הגלגל. כאן מופיעות כל המתנות בהזמנה, כולל אלו שכבר זכית בהן." %}{% assign im_closing = "חג מולד שמח!" %}{% assign im_team = "צוות IMÉN" %}{% assign im_cta = "לצפייה בהזמנה" %}{% assign im_status = "נוסף ב־0 €" %}
+{% assign im_catalog = "מנורת מניקור IMÉN PLUS Sensor Control|מנורת פדיקור IMÉN|מארז לק ג׳ל Cat Eye · Bengal|מארז לק ג׳ל Cat Eye · British Shorthair|מארז לק ג׳ל Cat Eye · Maine Coon|מארז לק ג׳ל Cat Eye · Ragdoll|מארז לק ג׳ל Cat Eye · Scottish Fold|מארז ג׳לים לבנייה Color Collection · I|מארז ג׳לים לבנייה Color Collection · II|מארז ג׳לים לבנייה Color Collection · III|מארז לק ג׳ל Christmas Glitter|טופ IMÉN Shine|ג׳ל בנייה IMÉN Pink ‏56 גרם|תבניות פרנץ׳ Imenka Matryoshka|באפרים לציפורניים IMÉN 180/180|בסיס גומי IMÉN|פצירות לציפורניים IMÉN 100/180" | split: "|" %}
+{% else %}{% assign im_lang = 'en' %}
+{% assign im_overline = "Christmas wheel" %}{% assign im_title = "Your gifts" %}{% assign im_intro = "We spun the wheel for you. Here are all your gifts, including any you won yourself." %}{% assign im_closing = "Merry Christmas!" %}{% assign im_team = "The IMÉN team" %}{% assign im_cta = "View order" %}{% assign im_status = "Added for €0" %}
+{% assign im_catalog = "IMÉN PLUS Sensor Control Manicure Lamp|IMÉN Pedicure Lamp|Cat Eye Gel Polish Set · Bengal|Cat Eye Gel Polish Set · British Shorthair|Cat Eye Gel Polish Set · Maine Coon|Cat Eye Gel Polish Set · Ragdoll|Cat Eye Gel Polish Set · Scottish Fold|Color Collection Builder Gels Set · I|Color Collection Builder Gels Set · II|Color Collection Builder Gels Set · III|Christmas Glitter Gel Polish Set|IMÉN Shine Top Coat|IMÉN Pink Builder Gel 56g|Imenka Matryoshka French Nail Forms|IMÉN Nail Buffers 180/180|IMÉN Rubber Base Coat|IMÉN Nail Files 100/180" | split: "|" %}
+{% endcase %}
+{% if im_lang == 'he' %}{% assign im_dir = 'rtl' %}{% assign im_align = 'right' %}{% else %}{% assign im_dir = 'ltr' %}{% assign im_align = 'left' %}{% endif %}
+{% if im_valid %}
+  {% capture im_url %}https://shopify.com/{{ im_shop }}/account/orders/{{ im_order }}{% endcapture %}
+{% else %}
+  {% assign im_intro = 'Your Christmas gifts are ready. Open your order to see all your prizes.' %}
+  {% assign im_cta = 'View my orders' %}
+  {% capture im_url %}{{ shop.url }}/account/orders{% endcapture %}
+{% endif %}
+  <div style="display:none;max-height:0;overflow:hidden;mso-hide:all">{{ im_title | escape }}</div>
+  <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" bgcolor="#eef1ee"><tr><td align="center" class="outer" style="padding:24px 10px">
+  <!--[if mso]><table width="600" align="center"><tr><td><![endif]-->
+  <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" bgcolor="#ffffff" class="panel" style="border-radius:34px;overflow:hidden;width:100%;max-width:600px;font-family:Arial,sans-serif;color:#101e1c;table-layout:fixed">
+  <tr><td class="art" align="center" style="padding:16px 16px 0">
+    <img class="banner" alt="IMÉN · {{ im_title | escape }}" src="https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/mail/v1/gift.jpg" width="568" style="display:block;border:0;border-radius:24px;width:100%;height:auto;max-width:568px;background-color:#10372c;color:#fff;font:bold 15px/32px Arial,sans-serif;text-align:center">
+  </td></tr>
+  {% if im_kind == 'gift' %}<tr><td align="center" style="padding:20px 0 0"><img src="https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/mail/v1/wordmark.png" width="88" alt="IMÉN Nails" style="display:block;width:88px;height:auto;border:0"></td></tr>{% endif %}
+  <tr><td lang="{{ im_lang }}" class="pad" dir="{{ im_dir }}" align="{{ im_align }}" style="padding:25px 7% 30px">
+  <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="table-layout:fixed;color:#101e1c;font:16px/25px Arial,sans-serif;text-align:{{ im_align }}">
+  <tr><td style="font:bold 11px/18px Arial,sans-serif;letter-spacing:1.7px;text-transform:uppercase;color:#126345;padding-bottom:9px"><span style="color:#9c6d2a">✦</span>&nbsp; {{ im_overline | escape }}</td></tr>
+  <tr><td style="padding-bottom:12px"><h1 class="headline" style="margin:0;font:normal 36px/1.14 Georgia,serif;color:#101e1c">{{ im_title | escape }}</h1></td></tr>
+  <tr><td style="padding-bottom:16px">{{ im_intro | escape }}</td></tr>
+  {% if im_valid %}{% for im_char in im_list %}
+{% assign im_index = im_alphabet | split: im_char | first | size %}
+{% if im_char == 'a' %}{% assign im_index = 0 %}{% endif %}
+{% assign im_product = im_catalog[im_index] %}
+<tr><td style="padding:14px 0;border-bottom:1px solid #dce6df;font-size:16px;line-height:23px"><b>{{ im_product | escape }}</b><br><span style="color:#53635c;font-size:14px">{{ im_status | escape }}</span></td></tr>
+{% endfor %}{% endif %}
+  <tr><td style="padding:22px 0"><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#126345" style="border-radius:40px;mso-padding-alt:16px"><a href="{{ im_url | escape }}" style="display:block;border-radius:40px;padding:15px 10px;color:white;text-decoration:none;font:bold 16px/21px Arial">{{ im_cta | escape }}</a></td></tr></table></td></tr>
+  <tr><td style="font-size:15px;line-height:23px;color:#355347">{{ im_closing | escape }}<br><b>{{ im_team | escape }}</b></td></tr>
+  </table></td></tr>
+  </table><!--[if mso]></td></tr></table><![endif]--></td></tr></table><div style="text-align:center;padding:12px 12px 24px;font:12px/18px Arial;color:#53635c">{{ shop.name | escape }} · {{ unsubscribe_link }}</div>{{ open_tracking_block }}</body></html>

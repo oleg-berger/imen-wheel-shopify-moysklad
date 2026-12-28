@@ -21,7 +21,7 @@ test('T06/T07 only Shopify shipping address controls reservations and both draw 
   order.shippingAddress = {countryCodeV2:'IL'};
   const result = await play('spin');
   assert.equal(result.history[0].prizeId,'gift-1');
-  assert.equal(result.prizes.filter(p=>p.shippingRestricted && p.chance===0).length,7);
+  assert.equal(result.prizes.filter(p=>p.shippingRestricted && p.chance===0).length,6);
   assert.deepEqual((await play('spin')).history,result.history);
   order.shippingAddress = {countryCodeV2:'KZ'};
   const changed = await play('state');

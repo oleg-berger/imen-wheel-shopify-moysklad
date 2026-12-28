@@ -1,4 +1,5 @@
-// Catalog and limits from “Рулетка_Новый_год_IMEN”, sheet “Призы”, rows 11–26.
+import {redistribute} from './odds.mjs';
+// Catalog and limits from the IMÉN Christmas prize workbook, sheet “Призы”, rows 11–26.
 const gifts = [
   ['Лампа для маникюра IMÉN PLUS Sensor Control', 2, ['6961136667380']],
   ['Лампа для педикюра IMÉN', 1, ['6961136624178']],
@@ -29,8 +30,13 @@ const totalUnits = limits.reduce((sum, limit) => sum + limit, 0);
 const chemicalPrizes = new Set(['gift-3','gift-4','gift-5','gift-6','gift-7','gift-8','gift-10']);
 const shippingRules = [
   {
+    id: 'israel',
+    countries: ['IL'],
+    excludes: prize => prize.id !== 'gift-8' && chemicalPrizes.has(prize.id),
+  },
+  {
     id: 'chemicals',
-    countries: ['SI','IL'],
+    countries: ['SI'],
     excludes: prize => chemicalPrizes.has(prize.id),
   },
   {
@@ -84,22 +90,130 @@ function capacity(pool, rule) {
     if (pool.disabled[prize.sector] || rule?.excludes(prize)) return sum;
     return sum + pool.stock[prize.sector];
   }, 0);
-  return units - (rule ? pool.byRule[rule.id] : pool.reserved);
+  // SI holds also consume the wider IL pool. Legacy holds stay in the stricter group.
+  const held = rule?.id === 'israel' ? pool.byRule.chemicals + (pool.byRule.israel ?? 0)
+    : rule ? pool.byRule[rule.id] : pool.reserved;
+  return units - (rule && pool.bonusHeld ? 1 : 0) - held;
 }
 
-function weightedPrizes(pool, rule) {
-  const protectedGroups = shippingRules.filter(other => other !== rule && capacity(pool, other) === 0);
+// A stock revision changes on draws, returns and administrative edits. The Shopify
+// snapshot itself never grants new attempts. Only an explicit refill can do that.
+function stockChanged(pool) {
+  pool.stockRevision = (pool.stockRevision ?? 0) + 1;
+}
+
+function lines(pool, sector) {
+  const p = catalog[sector];
+  const queue = pool.variants[sector]?.slice(0,pool.stock[sector]);
+  return p.skus.map((sku,index)=>{
+    const {available=null,pending=0} = pool.supply?.[sku] ?? {};
+    const safety = pool.safety?.[sku] ?? 0;
+    const allocated = queue ? queue.filter(i=>i===index).length : pool.stock[sector];
+    return {sku,label:p.variants[index] ?? p.label,available,pending,safety,allocated};
+  });
+}
+
+function deficit(pool) {
+  return capacity(pool)<0 || shippingRules.some(rule=>capacity(pool,rule)<0);
+}
+
+export function stockDetails(storage,sector) {
+  const pool = inventory(storage);
+  return {sector,revision:pool.stockRevision ?? 0,remaining:pool.stock[sector],won:pool.won[sector],
+    limit:pool.limits?.[sector] ?? limits[sector],lines:lines(pool,sector)};
+}
+
+export function reconcileSupply(storage,supply) {
+  const pool = structuredClone(inventory(storage));
+  pool.supply = supply;
+  const cuts = [];
+  for (const p of catalog) {
+    const i = p.sector;
+    if (!p.skus.length) continue;
+    const counts = lines(pool,i).map(row=>{
+      // A failed lookup is not evidence of a sale. Never erase an allocation on a partial read.
+      if (row.allocated && row.available===null) fail('INVENTORY_INCOMPLETE');
+      const keep = Math.min(row.allocated,Math.max(0,(row.available ?? 0)-row.safety-row.pending));
+      if (keep < row.allocated) cuts.push({sku:row.sku,removed:row.allocated-keep});
+      return keep;
+    });
+    const next = counts.reduce((n,v)=>n+v,0);
+    if (next===pool.stock[i]) continue;
+    if (pool.variants[i]) pool.variants[i] = pool.variants[i].slice(0,pool.stock[i]).filter(v=>counts[v]-- > 0);
+    pool.stock[i] = next;
+  }
+  if (cuts.length) stockChanged(pool);
+  storage.put(inventoryKey,pool);
+  return {cuts,blocked:deficit(pool),revision:pool.stockRevision ?? 0};
+}
+
+export function refill(storage,{sector,revision,items},supply) {
+  const pool = structuredClone(inventory(storage));
+  const p = catalog[sector];
+  if (!Number.isInteger(sector) || !p || revision!==(pool.stockRevision ?? 0) ||
+      !Array.isArray(items) || items.length!==(p.skus.length || 1)) fail('INVALID_CONFIG');
+  const count = n=>Number.isSafeInteger(n) && n>=0 && n<=100000;
+  if (p.skus.length && !supply) fail('INVENTORY_CONFIG');
+  if (supply) pool.supply=supply;
+  const before = lines(pool,sector);
+  let added=0, changed=false;
+  pool.safety ??= {};
+  if (pool.variants[sector]) pool.variants[sector] = pool.variants[sector].slice(0,pool.stock[sector]);
+  for (const [i,item] of items.entries()) {
+    if (!item || !count(item.add) || !count(item.safety)) fail('INVALID_CONFIG');
+    if (p.skus.length) {
+      const row = before[i];
+      if (item.sku!==row.sku || !pool.supply || ((item.add || item.safety!==row.safety) && row.available===null) ||
+          row.allocated+item.add>Math.max(0,(row.available ?? 0)-item.safety-row.pending)) fail('STOCK_LIMIT');
+      changed ||= item.safety!==row.safety;
+      pool.safety[row.sku]=item.safety;
+    } else if (item.sku!==null || item.safety!==0) fail('INVALID_CONFIG');
+    added+=item.add;
+  }
+  if (!added && !changed) fail('INVALID_CONFIG');
+  pool.limits ??= [...limits];
+  const next = pool.stock[sector]+added;
+  pool.limits[sector]=Math.max(pool.limits[sector],pool.won[sector]+next);
+  if (pool.limits[sector]>100000) fail('STOCK_LIMIT');
+  if (pool.variants[sector]) {
+    const rounds=Math.max(...items.map(v=>v.add));
+    for (let round=0;round<rounds;round++) {
+      items.forEach((v,i)=>{if (v.add>round) pool.variants[sector].push(i);});
+    }
+  }
+  pool.stock[sector]=next;
+  if (added && !pool.disabled[sector] && capacity(pool)>0) pool.closed=false;
+  stockChanged(pool);
+  storage.put(inventoryKey,pool);
+  return stockDetails(storage,sector);
+}
+
+// Honor the existing v4 hold. The one-time grant has already run in production.
+const bonusSector = catalog.find(p=>p.id==='card-75').sector;
+
+function room(pool, rule, previousId) {
+  const own = capacity(pool, rule);
+  if (rule?.id === 'chemicals' && previousId !== 'israel') return Math.min(own, capacity(pool, ruleFor('IL')));
+  if (rule?.id === 'israel' && previousId === 'chemicals') return Infinity;
+  return own;
+}
+
+function weightedPrizes(pool, rule, heldId = rule?.id) {
+  const protectedGroups = shippingRules.filter(other => other !== rule &&
+    !(other.id === 'israel' && rule?.id === 'chemicals') &&
+    !(other.id === 'chemicals' && heldId === 'chemicals') && capacity(pool, other) === 0);
   const prizes = catalog.map(p => {
     const i = p.sector;
     const shippingRestricted = rule?.excludes(p) ?? false;
     const disabled = pool.disabled[i];
     const remaining = pool.stock[i];
-    const reason = disabled ? 'disabled' : shippingRestricted ? 'shipping-restricted'
+    const reason = pool.bonusHeld && i===bonusSector && remaining===1 ? 'reserved' : disabled ? 'disabled' : shippingRestricted ? 'shipping-restricted'
       : !remaining ? 'sold-out' : protectedGroups.some(group => !group.excludes(p)) ? 'reserved' : null;
     return {
-      ...p, skus: [...p.skus], variants: [...p.variants],
+      ...p, limit:pool.limits?.[i] ?? p.limit, skus: [...p.skus], variants: [...p.variants],
       remaining, disabled, shippingRestricted, reason, won: pool.won[i], drawn: pool.drawn[i],
-      baseChance: 100 * p.limit / totalUnits, chance: 0,
+      locked: pool.locks?.[i] ?? false,
+      baseChance: pool.odds?.[i] ?? 100 * p.limit / totalUnits, chance: 0,
     };
   });
 
@@ -107,15 +221,16 @@ function weightedPrizes(pool, rule) {
   if (!available.length) return prizes;
 
   // Keep 75fa4dc's whole-point transfers for exhausted (or protected) sectors.
-  // In these integer units 152 is one percentage point and 15200 is 100%.
-  const weights = prizes.map(p => p.reason ? 0 : p.limit * 100);
+  // Keep exact legacy units until an admin sets custom percentages.
+  const units = p => pool.odds ? p.baseChance * totalUnits : limits[p.sector] * 100;
+  const weights = prizes.map(p => p.reason ? 0 : units(p));
   const availableCards = available.filter(p => p.kind === 'card');
   let excludedUnits = 0;
   for (const p of prizes) {
     if (p.disabled || p.shippingRestricted) {
-      excludedUnits += p.limit;
+      excludedUnits += units(p);
     } else if (p.reason && availableCards.length) {
-      const freed = p.limit * 100;
+      const freed = units(p);
       const parts = Math.max(1, Math.floor(freed / totalUnits));
       for (let i = 0; i < parts; i++) {
         const recipient = availableCards[i % availableCards.length];
@@ -126,7 +241,7 @@ function weightedPrizes(pool, rule) {
   // With no cards, normalization spreads the depleted share proportionally.
   // Shipping and disabled shares are pooled once, then divided equally.
   const total = weights.reduce((sum, weight) => sum + weight, 0);
-  const excludedShare = 100 * excludedUnits / totalUnits;
+  const excludedShare = excludedUnits / totalUnits;
   for (const p of available) {
     p.chance = (100 - excludedShare) * weights[p.sector] / total + excludedShare / available.length;
   }
@@ -139,7 +254,8 @@ export function listPrizes() {
 
 function describePool(pool, rule) {
   return {
-    free: capacity(pool), reserved: pool.reserved, closed: pool.closed, paused: pool.paused,
+    oddsRevision: pool.oddsRevision ?? 0, free: Math.max(0,capacity(pool)), reserved: pool.reserved, closed: pool.closed, paused: pool.paused || deficit(pool),
+    shortage:deficit(pool),stockRevision:pool.stockRevision ?? 0,
     prizes: weightedPrizes(pool, rule),
   };
 }
@@ -151,12 +267,18 @@ export function poolState(storage, country = 'DE') {
 function snapshot(order, pool) {
   const history = order?.history ?? [];
   const remaining = order?.remaining ?? 0;
+  const prizes = weightedPrizes(pool, ruleFor(order?.shippingCountry), order?.ruleId);
+  if (order?.bonus && remaining) {
+    if (!pool.bonusHeld || pool.disabled[bonusSector] || !pool.stock[bonusSector]) fail('BONUS_UNAVAILABLE');
+    for (const prize of prizes) prize.chance = prize.sector===bonusSector ? 100 : 0;
+    prizes[bonusSector].reason = null;
+  }
   return {
     allocated: history.length + remaining, remaining, history,
     deadline: order?.deadline ?? null, shippingCountry: order?.shippingCountry ?? null,
     pending: !!order && !order.shippingCountry && !order.cancelled,
     conflict: order?.conflict ?? false, cancelled: order?.cancelled ?? false,
-    prizes: weightedPrizes(pool, ruleFor(order?.shippingCountry)),
+    prizes,
   };
 }
 
@@ -178,7 +300,8 @@ function hold(pool, order, amount, ruleId = order.ruleId) {
   }
   pool.reserved += amount - order.remaining;
   if (order.ruleId) pool.byRule[order.ruleId] -= order.remaining;
-  if (ruleId) pool.byRule[ruleId] += amount;
+  if (ruleId) pool.byRule[ruleId] = (pool.byRule[ruleId] ?? 0) + amount;
+  if (order.bonus && order.remaining && !amount) delete pool.bonusHeld;
   order.remaining = amount;
   order.ruleId = ruleId;
 }
@@ -190,7 +313,7 @@ function refreshAddress(pool, order, country) {
   const nextRule = rule?.id ?? null;
   const incompatible = rule && order.history.some(award => !award.released && rule.excludes(catalog[award.sector]));
   // While an address is disputed the old reservation still protects its units.
-  const lacksStock = rule && nextRule !== order.ruleId && capacity(pool, rule) < order.remaining;
+  const lacksStock = rule && nextRule !== order.ruleId && room(pool, rule, order.ruleId) < order.remaining;
   order.conflict = Boolean(incompatible || lacksStock);
   if (!order.conflict) hold(pool, order, order.remaining, nextRule);
 }
@@ -210,16 +333,16 @@ export function reserve(storage, orderId, attempts, {now = Date.now(), deadline 
   }
   const order = previous ?? {
     deadline, remaining: 0, history: [], ruleId: null, conflict: false, cancelled: false,
-    pendingAttempts: pool.closed || pool.paused ? 0 : attempts,
+    pendingAttempts: pool.closed || pool.paused || deficit(pool) ? 0 : attempts,
   };
   refreshAddress(pool, order, country);
   if (country && order.pendingAttempts !== null) {
     // An order is allocated once, including partial and zero allocations.
     const rule = ruleFor(country);
-    const available = pool.closed || pool.paused ? 0 : Math.min(capacity(pool), capacity(pool, rule));
+    const available = pool.closed || pool.paused || deficit(pool) ? 0 : Math.min(capacity(pool), room(pool, rule));
     hold(pool, order, Math.min(order.pendingAttempts, available));
     order.pendingAttempts = null;
-    if (pool.reserved + pool.won.reduce((sum, n) => sum + n, 0) === totalUnits) pool.closed = true;
+    if (pool.reserved + pool.won.reduce((sum, n) => sum + n, 0) === (pool.limits ?? limits).reduce((n,v)=>n+v,0)) pool.closed = true;
   }
   return save(storage, orderId, order, pool);
 }
@@ -233,7 +356,7 @@ function selectPrize(prizes) {
   fail('NO_AVAILABLE_PRIZE');
 }
 
-export function spin(storage, orderId, requestId, now = Date.now(), mode = 'manual') {
+export function spin(storage, orderId, requestId, now = Date.now(), mode = 'manual', verifyBonusOwner) {
   if (typeof requestId !== 'string' || !requestId || requestId.length > 128) fail('INVALID_REQUEST_ID');
   if (!Number.isSafeInteger(now) || !Number.isSafeInteger(now + cardValidity)) fail('INVALID_TIME');
   if (mode !== 'manual' && mode !== 'auto') fail('INVALID_MODE');
@@ -243,6 +366,11 @@ export function spin(storage, orderId, requestId, now = Date.now(), mode = 'manu
   if (current.history.some(a => a.id === requestId) || current.pending || current.conflict) return current;
   if (!current.remaining) return {...current, exhausted: true};
 
+  if (order.bonus) {
+    if (mode!=='manual' || requestId!=='wheel-spin-2' || order.history.length!==1) return current;
+    if (!verifyBonusOwner?.(orderId)) fail('BONUS_UNAVAILABLE');
+  }
+  if (deficit(pool)) fail('INVENTORY_SHORTAGE');
   const prize = selectPrize(current.prizes);
   const variant = pool.variants[prize.sector]?.shift() ?? 0;
   order.history.push({
@@ -251,6 +379,7 @@ export function spin(storage, orderId, requestId, now = Date.now(), mode = 'manu
     amount: prize.amount, status: 'won', createdAt: now, mode,
     expiresAt: prize.kind === 'card' ? now + cardValidity : null,
   });
+  stockChanged(pool);
   pool.stock[prize.sector]--;
   pool.won[prize.sector]++;
   pool.drawn[prize.sector]++;
@@ -288,7 +417,11 @@ export function releaseAward(storage, orderId, awardId) {
   const pool = inventory(storage);
   const i = award.sector;
   if (pool.won[i] <= 0) fail('STOCK_LIMIT');
-  pool.variants[i]?.push(catalog[i].skus.indexOf(award.sku));
+  if (pool.variants[i]) {
+    // Legacy stock reductions left hidden variants at the tail. Return the exact awarded SKU.
+    pool.variants[i].splice(pool.stock[i],0,catalog[i].skus.indexOf(award.sku));
+  }
+  stockChanged(pool);
   pool.stock[i]++;
   pool.won[i]--;
   award.released = true;
@@ -301,23 +434,50 @@ export function configure(storage, change) {
   if (!change || typeof change !== 'object' || Array.isArray(change)) fail('INVALID_CONFIG');
   // Validate a copy so a rejected edit cannot leak through an in-memory KV adapter.
   const pool = structuredClone(inventory(storage));
+  if ('oddsRevision' in change) {
+    if (change.oddsRevision !== (pool.oddsRevision ?? 0)) fail('INVALID_CONFIG');
+    if (change.restoreOdds === true && Object.keys(change).length === 2) {
+      delete pool.odds;
+      delete pool.locks;
+      pool.oddsRevision = change.oddsRevision + 1;
+      storage.put(inventoryKey, pool);
+      return describePool(pool);
+    }
+    const {sector, percent, locked} = change;
+    if (!Number.isInteger(sector) || !catalog[sector] || typeof locked !== 'boolean') fail('INVALID_CONFIG');
+    if (percent !== undefined) {
+      const next = redistribute(weightedPrizes(pool), sector, percent);
+      if (!next) fail('INVALID_CONFIG');
+      pool.odds = next;
+    }
+    pool.locks ??= limits.map(() => false);
+    pool.locks[sector] = locked;
+    pool.oddsRevision = change.oddsRevision + 1;
+  }
   if ('paused' in change) {
     if (typeof change.paused !== 'boolean' || Object.keys(change).length !== 1) fail('INVALID_CONFIG');
     if (!change.paused && pool.closed) fail('CAMPAIGN_CLOSED');
     pool.paused = change.paused;
   } else {
     const {sector, remaining, disabled} = change;
-    if (!Number.isInteger(sector) || !catalog[sector] || (remaining === undefined && disabled === undefined)
-      || Object.keys(change).some(key => !['sector', 'remaining', 'disabled'].includes(key))) fail('INVALID_CONFIG');
+    const keys = ['sector','remaining','disabled'];
+    if ('oddsRevision' in change) keys.push('oddsRevision','locked','percent');
+    if (!Number.isInteger(sector) || !catalog[sector] ||
+        (remaining === undefined && disabled === undefined && !('oddsRevision' in change)) ||
+        Object.keys(change).some(key => !keys.includes(key))) fail('INVALID_CONFIG');
     if (remaining !== undefined) {
       if (!Number.isInteger(remaining) || remaining < 0) fail('INVALID_STOCK');
-      if (remaining + pool.won[sector] > limits[sector]) fail('STOCK_LIMIT');
+      if (remaining>pool.stock[sector] && (pool.supply || pool.limits)) fail('STOCK_LIMIT');
+      if (remaining + pool.won[sector] > (pool.limits ?? limits)[sector]) fail('STOCK_LIMIT');
       pool.stock[sector] = remaining;
     }
     if (disabled !== undefined) {
       if (typeof disabled !== 'boolean') fail('INVALID_CONFIG');
       pool.disabled[sector] = disabled;
     }
+    if (remaining !== undefined || disabled !== undefined) stockChanged(pool);
+    if (disabled===false && pool.limits && capacity(pool)>0) pool.closed=false;
+    if (pool.bonusHeld && (!pool.stock[bonusSector] || pool.disabled[bonusSector])) fail('RESERVED_STOCK');
     if (capacity(pool) < 0) fail('RESERVED_STOCK');
     if (shippingRules.some(rule => capacity(pool, rule) < 0)) fail('COUNTRY_RESERVE');
   }

@@ -42,6 +42,11 @@ topics = ["refunds/create"]
 uri = "https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/webhooks/refunds-create"
 include_fields = ["order_id", "id"]
 
+[[webhooks.subscriptions]]
+topics = ["inventory_levels/update"]
+uri = "https://direct-beauty-imen-wheel-test.bergersport99.workers.dev/webhooks/inventory-levels-update"
+include_fields = ["location_id", "inventory_item_id"]
+
 # Preserve the installed dev proxy registration during an update-only release.
 # The Worker returns 404 for all storefront/cart requests. Omit this block in production.
 [app_proxy]
@@ -50,7 +55,7 @@ subpath = "imen-wheel"
 prefix = "apps"
 
 [access_scopes]
-scopes = "read_orders,write_orders,read_customers,read_products,write_discounts,write_order_edits,read_merchant_managed_fulfillment_orders,read_third_party_fulfillment_orders,write_metaobjects,write_app_proxy"
+scopes = "read_orders,write_orders,read_customers,read_products,read_inventory,write_discounts,write_order_edits,read_merchant_managed_fulfillment_orders,read_third_party_fulfillment_orders,write_metaobjects,write_app_proxy"
 
 [auth]
 redirect_urls = ["https://shopify.dev/apps/default-app-home/api/auth"]

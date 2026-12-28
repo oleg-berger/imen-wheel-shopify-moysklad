@@ -157,3 +157,40 @@ test('return: replay after Shopify timeout keeps stock unchanged until confirmed
   assert.equal(pool().free,152);
   assert.equal(f.status(order.id).history[0].released,true);
 });
+
+test('return: admin confirms a reviewed cancellation once, without another delivery',async t=>{
+  const {f,order,data,key,pool,original,cancel,first}=await purchase(t);
+  const actor=f.env.DASHBOARD_ADMIN='manager@example.test';
+  const viewer=f.env.DASHBOARD_VIEWERS='viewer@example.test';
+  const action={type:'confirmCancellation',jobId:'returnGift/'+key,reason:'Склад подтвердил отсутствие отгрузки'};
+  const view=who=>f.app.dashboard(who,{type:'view'});
+  const page=async who=>renderDashboard(await view(who),new URLSearchParams('view=errors'),'test');
+  const confirm=()=>f.app.dashboard(actor,action);
+  assert.equal((await confirm()).status,409);
+  data.lines[1].discountAllocations=[];
+  await cancel();
+  assert.match(await page(actor),/Подтвердить отмену/);
+  assert.doesNotMatch(await page(viewer),/Подтвердить отмену/);
+  assert.equal((await f.app.dashboard(viewer,action)).status,403);
+  assert.equal((await f.app.dashboard(actor,{...action,reason:' '})).status,400);
+  assert.equal((await f.app.dashboard(actor,{...action,jobId:'delivery/'+key})).status,409);
+  assert.equal(pool().free,151);
+  const before=f.storage.kv.get('wheel:v4:inventory').variants[first.sector];
+  assert.equal((await confirm()).ok,true);
+  f.restart();
+  assert.equal((await confirm()).status,409);
+  assert.equal((await f.app.dashboard(actor,{...action,type:'retry'})).status,409);
+  await f.event(order,'duplicate-cancel');
+  await f.drain();
+  assert.equal(pool().free,152);
+  assert.deepEqual(f.storage.kv.get('wheel:v4:inventory').variants[first.sector],
+    [...before,pool().prizes[first.sector].skus.indexOf(first.sku)]);
+  assert.equal(f.status(order.id).history[0].released,true);
+  assert.equal(f.app.jobs.get(action.jobId).status,'done');
+  assert.match(await page(actor),/Открытых ошибок нет/);
+  assert.doesNotMatch(await page(actor),/Подтвердить отмену/);
+  const {audit}=await view(actor);
+  assert.equal(audit.total,1);
+  assert.deepEqual(audit.entries[0],{...action,actor,at:audit.entries[0].at,before:'current',after:'returned'});
+  assert.deepEqual(data.mutations,original);
+});

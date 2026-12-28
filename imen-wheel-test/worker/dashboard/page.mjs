@@ -11,7 +11,7 @@ const tabs = {
   errors:['Ошибки','M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3ZM12 9v4m0 3v.3'],
   settings:['Настройки и журнал','M3 7h5m5 0h8M3 17h9m5 0h4M8 4h5v6H8zM12 14h5v6h-5z'],
 };
-const groups = {DE:'Остальные страны',SI:'Словения и Израиль',GB:'22 страны без лампы для педикюра'};
+const groups = {DE:'Остальные страны',SI:'Словения',IL:'Израиль',GB:'22 страны без лампы для педикюра'};
 const reasons = {
   'shipping-restricted':'Ограничение доставки',disabled:'Отключён','sold-out':'Закончился',reserved:'В резерве',
 };
@@ -53,8 +53,9 @@ const problems = {
   INVALID_JOB:'Неизвестное задание',RETRY_DENIED:'Повтор отклонён',BUSY:'Уже выполняется другое задание',
 };
 const changes = {
+  confirmCancellation:'Ручное подтверждение отмены подарка',
   checkGift:'Проверка возврата подарка',
-  stock:'Изменение сектора',pause:'Пауза',resume:'Возобновление',access:'Доступ',retry:'Повтор задания',reset:'Сброс статистики',
+  refill:'Пополнение фонда',restoreOdds:'Восстановление шансов',stock:'Изменение сектора',pause:'Пауза',resume:'Возобновление',access:'Доступ',retry:'Повтор задания',reset:'Сброс статистики',
 };
 
 const entities = {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
@@ -133,7 +134,7 @@ function overview(d) {
   const manual = all.filter(a=>a.mode==='manual').length;
   const auto = all.filter(a=>a.mode==='auto').length;
   const delivered = all.filter(a=>['current','issued','redeemed'].includes(a.status)).length;
-  const waiting = d.orders.filter(o=>!o.cancelled && o.remaining > 0).sort((a,b)=>a.dueAt-b.dueAt);
+  const waiting = d.orders.filter(o=>!o.cancelled && o.remaining > 0 && !o.manualOnly).sort((a,b)=>a.dueAt-b.dueAt);
   const stats = [['Вручную',manual,'orders'],['Автоматически',auto,'schedule'],
     ['Призы выданы',delivered,'orders'],['Требуют внимания',d.issues.length,'errors']];
   return `<div class="summary">
@@ -145,7 +146,7 @@ function overview(d) {
     <section>${title('Ближайшие автопрокрутки',link('schedule','Весь план'))}
       ${table(['Заказ','Доставка','Осталось','Авторозыгрыш','Напоминание'],waiting.slice(0,5).map(o=>[
         d.order(o),esc(o.country),esc(o.remaining),d.time(o.dueAt),reminder(d,o),
-      ]),'Нет заказов с неразыгранными попытками')}</section>
+      ]),'Нет запланированных автопрокруток')}</section>
     <section>${title('Ошибки и конфликты',link('errors','Все ошибки'))}
       ${table(['Заказ','Этап','Причина'],d.issues.slice(0,4).map(j=>[
         d.name(j.orderId),label(jobs,j.type),problem(j),
@@ -161,16 +162,24 @@ function prizes(d,params) {
     return table(['Сектор и SKU','Лимит','Остаток','Выигрыши','Базовый шанс','Сейчас','Статус',...(d.admin?['Действие']:[])],
       subset.map(p=>[
         `<b class="prize-name">${esc(p.sector+1)}. ${esc(p.label)}</b>${small(p.skus?.length ? p.skus.map(esc).join(' · ') : euro(p.amount))}`,
-        esc(p.limit),esc(p.remaining),esc(p.drawn ?? p.won),percent(p.baseChance),percent(p.chance),
+        esc(p.limit),esc(p.remaining),esc(p.drawn ?? p.won),percent(p.baseChance)+(p.locked ? small('Закреплён') : ''),percent(p.chance),
         p.reason ? badge(label(reasons,p.reason)) : badge('Доступен','green'),
-        ...(d.admin?[action('Изменить',p.label,'Лимит сектора — '+p.limit+'. Изменение действует для всех стран.',{
+        ...(d.admin?[action('Изменить',p.label,'Лимит сектора — '+p.limit+'. Для увеличения используйте «Пополнить». Изменение действует для всех стран.',{
           type:'stock',sector:p.sector,remaining:p.remaining,disabled:p.disabled,limit:p.limit,
+        })+' '+action('Пополнить',p.label,'Базовые шансы сохранятся. Изменение не резервирует товар в Shopify.',{
+          type:'refill',sector:p.sector,
         })]:[]),
       ]),emptyText);
   }
   const active = rows.filter(p=>!p.disabled);
   const disabled = rows.filter(p=>p.disabled);
-  return `<section>${title('Шансы по направлениям')}${selector}
+  const restore = d.admin ? action('Восстановить исходные проценты','Восстановить исходные проценты?',
+    'Вернутся стартовые шансы всех секторов. Все фиксации снимутся. Остатки и выигрыши сохранятся.',
+    {type:'restoreOdds',oddsRevision:d.pool.oddsRevision}) : '';
+  const odds = d.pool.prizes.map(({sector,label,baseChance,locked})=>({sector,label,baseChance,locked}));
+  return `<section ${d.admin ? 'data-odds="'+esc(JSON.stringify(odds))+'" data-revision="'+d.pool.oddsRevision+'"' : ''}>${title('Шансы по направлениям',restore)}${selector}
+    ${d.pool.inventoryError ? '<p role="alert">Нет подтверждения остатков Shopify. Проверьте склад, варианты и доступ к остаткам.</p>' : ''}
+    ${d.pool.shortage ? '<p role="alert">Недостаточно призов для выданных попыток. Приём и розыгрыш приостановлены до пополнения.</p>' : ''}
     <p class="note">Остаток общий для всех стран. Выигрыши включают отозванные призы. Шансы округлены до пяти знаков.</p>
     ${list(active,'Все секторы отключены')}</section>
     <section>${title('Отключённые позиции · '+disabled.length)}${list(disabled,'Отключённых позиций нет')}</section>`;
@@ -208,11 +217,11 @@ function reminder(d,o) {
 }
 
 function schedule(d) {
-  const sorted = [...d.orders].sort((a,b)=>Number(!a.remaining)-Number(!b.remaining) || a.dueAt-b.dueAt);
+  const sorted = [...d.orders].sort((a,b)=>Number(!a.remaining)-Number(!b.remaining) || Number(!!a.manualOnly)-Number(!!b.manualOnly) || a.dueAt-b.dueAt);
   return `<section>${title('План и выполнение')}
     ${table(['Заказ','Оплата','Осталось','Напоминание','План розыгрыша','Задание и последняя отметка'],sorted.map(o=>{
       const job = d.byJob.get(o.orderId+'|auto');
-      return [d.order(o),d.time(o.paidAt),esc(o.remaining),reminder(d,o),d.time(o.dueAt),
+      return [d.order(o),d.time(o.paidAt),esc(o.remaining),reminder(d,o),o.manualOnly ? 'Без срока' : d.time(o.dueAt),
         status(job?.status || (o.cancelled ? 'cancelled' : o.remaining ? 'scheduled' : 'skipped'))+small(d.time(job?.events.at(-1)?.at))];
     }),'План появится после первой оплаты')}</section>`;
 }
@@ -230,6 +239,21 @@ function codes(d) {
 
 function problemsTable(d) {
   const log = d.jobs.filter(j=>['sent','done','skipped','handed_off'].includes(j.status) && j.events.some(e=>e.error));
+  function controls(j) {
+    if (j.status!=='failed') return '—';
+    const name = d.plainName(j.orderId);
+    const retry = action('Повторить','Повторить задание',jobs[j.type]+' · '+name+
+      '. Сохранённый выигрыш не изменится.',{type:'retry',jobId:j.id});
+    if (j.type!=='returnGift' || j.error!=='CANCEL_REVIEW') return retry;
+    const order = d.orders.find(o=>o.orderId===j.orderId);
+    const gift = order?.history.find(a=>a.id===j.awardId);
+    if (!order?.cancelled || gift?.kind!=='gift' || gift.status!=='current' || gift.released) return retry;
+    const hint = [name,gift.label,gift.sku].filter(Boolean).join(' · ')+
+      '. Подтвердите только после сверки со складом, что подарок не отгружен и не будет отправлен. '+
+      'Одна единица вернётся в фонд, ошибка закроется. Заказ в Shopify не изменится.';
+    return retry+' '+action('Подтвердить отмену','Подтвердить отмену подарка',hint,
+      {type:'confirmCancellation',jobId:j.id});
+  }
   function list(rows,message) {
     return table(['Заказ','Этап и попытка','Причина','Статус','История повторов',...(d.admin?['Действие']:[])],rows.map(j=>{
       const history = j.events.map(e=>`<div class="win">${d.time(e.at)} ${status(e.status)}${e.error ? small(problem(e)) : ''}</div>`);
@@ -237,8 +261,7 @@ function problemsTable(d) {
       const next = j.status==='queued' && j.due ? small('Следующий запуск · '+d.time(j.due)) : '';
       return [d.name(j.orderId),label(jobs,j.type)+attempt,problem(j),status(j.status)+next,
         history.length ? `<details><summary>События · ${history.length}</summary>${history.join('')}</details>` : '—',
-        ...(d.admin?[j.status==='failed' ? action('Повторить','Повторить задание',jobs[j.type]+' · '+d.plainName(j.orderId)+
-          '. Сохранённый выигрыш не изменится.',{type:'retry',jobId:j.id}) : '—']:[])];
+        ...(d.admin?[controls(j)]:[])];
     }),message);
   }
   const mail = failedMail(d);
@@ -253,7 +276,7 @@ function problemsTable(d) {
 function auditValue(value) {
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
   if (value && typeof value === 'object') {
-    const captions = {paused:'Пауза',disabled:'Отключён',remaining:'Остаток',status:'Статус',sector:'Сектор',orders:'Заказы',
+    const captions = {limit:'Лимит',stockLines:'Остатки по SKU',odds:'Базовые шансы',paused:'Пауза',disabled:'Отключён',remaining:'Остаток',status:'Статус',sector:'Сектор',orders:'Заказы',
       jobs:'Задания',free:'Свободно',reserved:'В резерве',closed:'Закрыто',tries:'Попытки'};
     return Object.entries(value).map(([key,v])=>label(captions,key)+' · '+auditValue(key==='sector' ? v+1 : v)).join('<br>');
   }
@@ -336,8 +359,16 @@ export function renderDashboard(data,params,nonce) {
 const dialog = `<dialog aria-labelledby="change-title">
   <form id="confirm" autocomplete="off">
     <h2 id="change-title"></h2><p id="hint"></p>
+    <fieldset id="refill" hidden disabled></fieldset>
     <fieldset id="stock" hidden disabled>
-      <label>Новый остаток<input type="number" min="0" step="1" name="remaining" required></label>
+      <label>Остаток после уменьшения<input type="number" min="0" step="1" name="remaining" required></label>
+      <label>Базовый шанс, %<input type="number" min="0.00001" max="99.99999" step="0.00001" name="percent" required></label>
+      <label class="check"><input type="checkbox" name="locked"> Зафиксировать базовый шанс</label>
+      <p class="note">Разница распределяется пропорционально между всеми незакреплёнными призами, включая промокоды. Новые шансы действуют со следующей прокрутки, в том числе для оплаченных заказов. Страна и наличие влияют на итоговый шанс.</p>
+      <p id="delta" aria-live="polite"></p>
+      <details id="preview"><summary>Изменения базовых шансов</summary>
+        <table><thead><tr><th>Приз</th><th>Было, %</th><th>Станет, %</th><th>Δ, п. п.</th></tr></thead><tbody></tbody></table>
+      </details>
       <label class="check"><input type="checkbox" name="disabled"> Отключить сектор</label>
     </fieldset>
     <label>Причина изменения<input name="reason" required maxlength="280" placeholder="Для журнала изменений"></label>

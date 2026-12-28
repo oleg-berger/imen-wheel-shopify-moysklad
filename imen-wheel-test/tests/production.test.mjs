@@ -9,6 +9,26 @@ const dev = JSON.parse(readFileSync(new URL('../worker/wrangler.jsonc',import.me
 const target = {account:'a'.repeat(32),worker:'example-christmas',queue:'christmas-tasks',subdomain:'example',
   shop:'test-shop.myshopify.com',timezone:'Europe/Madrid',releaseAt:'2026-12-18T00:00:00+01:00',clientId:'b'.repeat(32)};
 
+test('non-promotional order notices require a separate release flag',()=>{
+  const options={...target,reminders:'shopify',giftSummaries:'shopify'};
+  assert.equal(productionConfig(options,dev).vars.ORDER_NOTICE_PROVIDER,undefined);
+  assert.throws(()=>productionConfig({...options,orderNotice:'shopify'},dev),/order notice provider/);
+  const {vars}=productionConfig({...options,orderNotice:'gmail'},dev);
+  assert.equal(vars.ORDER_NOTICE_PROVIDER,'gmail');
+  assert.equal(vars.REMINDER_PROVIDER,'shopify');
+  assert.equal(vars.GIFT_SUMMARY_PROVIDER,'shopify');
+});
+
+test('physical summaries require an explicit opt-in and keep Gmail for codes',()=>{
+  const reminders={...target,reminders:'shopify'};
+  assert.equal(productionConfig(reminders,dev).vars.GIFT_SUMMARY_PROVIDER,undefined);
+  assert.throws(()=>productionConfig({...target,giftSummaries:'shopify'},dev),/gift summary provider/);
+  const {vars}=productionConfig({...reminders,giftSummaries:'shopify'},dev);
+  assert.equal(vars.GIFT_SUMMARY_PROVIDER,'shopify');
+  assert.equal(vars.MAIL_PROVIDER,'gmail');
+  assert.equal(vars.FLOW_ENABLED,'true');
+});
+
 test('production settings isolate the queue, Gmail, secrets and Madrid payment window',()=>{
   const config = productionConfig(target,dev);
   const {vars,queues,secrets} = config;

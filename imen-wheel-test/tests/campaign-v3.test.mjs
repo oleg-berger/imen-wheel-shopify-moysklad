@@ -23,15 +23,15 @@ test('the campaign displays every worksheet sector in order with its finite limi
 });
 
 const blocked = ['gift-3','gift-4','gift-5','gift-6','gift-7','gift-8','gift-10'];
-test('SI and IL split the seven worksheet weights equally across four gifts and five cards', () => {
+test('IL allows gift-8 while SI keeps all seven exclusions', () => {
   const db = database();
   for (const shippingCountry of ['SI','IL','SK','DE']) {
     const {prizes} = reserve(db, shippingCountry, 2, {now,deadline,shippingCountry});
     const restricted = ['SI','IL'].includes(shippingCountry);
     assert.equal(prizes.length, 16);
     for (const p of prizes) {
-      const excluded = restricted && blocked.includes(p.id);
-      const expected = excluded ? 0 : (p.limit + (restricted ? 77/9 : 0)) * 100/152;
+      const excluded = restricted && blocked.includes(p.id) && !(shippingCountry==='IL' && p.id==='gift-8');
+      const expected = excluded ? 0 : (p.limit + (shippingCountry==='IL' ? 57/10 : restricted ? 77/9 : 0)) * 100/152;
       assert.equal(p.shippingRestricted, excluded);
       assert.ok(Math.abs(p.chance - expected) < 1e-12, p.label);
       assert.equal(p.remaining, p.limit);
@@ -54,17 +54,17 @@ test('restricted orders redistribute across in-stock sectors only', t => {
   assert.equal(spin(db, 'DE', 'a', now).history[0].prizeId, 'gift-2');
 });
 
-test('mixed reservations protect all 75 eligible units without overbooking or leaking stock', t => {
+test('mixed reservations protect all 95 eligible units without overbooking or leaking stock', t => {
   t.mock.method(crypto, 'getRandomValues', arr => arr.fill(0xffffffff));
   const db = database();
   assert.equal(reserve(db,'IL',40,{now,deadline,shippingCountry:'IL'}).remaining,40);
-  assert.equal(reserve(db,'SI',80,{now,deadline,shippingCountry:'SI'}).remaining,35);
-  assert.equal(reserve(db,'DE',100,{now,deadline,shippingCountry:'DE'}).remaining,77);
+  assert.equal(reserve(db,'SI',80,{now,deadline,shippingCountry:'SI'}).remaining,55);
+  assert.equal(reserve(db,'DE',100,{now,deadline,shippingCountry:'DE'}).remaining,57);
   const before = state(db,'SI',now).prizes.map(p=>p.chance);
-  for (const [id,count] of [['DE',77],['SI',35],['IL',40]]) {
+  for (const [id,count] of [['DE',57],['SI',55],['IL',40]]) {
     for (let i=0; i<count; i++) {
       const result = spin(db,id,'r'+i,now);
-      assert.equal(blocked.includes(result.history[i].prizeId), id==='DE');
+      assert.equal(blocked.includes(result.history[i].prizeId) && result.history[i].prizeId!=='gift-8', id==='DE');
       if (result.remaining) assert.ok(Math.abs(result.prizes.reduce((s,p)=>s+p.chance,0)-100)<1e-10);
     }
     assert.equal(spin(db,id,'extra',now).exhausted,true);
@@ -73,17 +73,19 @@ test('mixed reservations protect all 75 eligible units without overbooking or le
   assert.ok(state(db,'IL',now).prizes.every(p=>!p.remaining && !p.chance));
 });
 
-test('with only excluded items left, SI and IL get no spins while other countries can still draw', () => {
+test('IL can draw all twenty forms after SI exhausts its eligible prizes', () => {
   const db = database();
   reserve(db,'first',75,{now,deadline,shippingCountry:'SI'});
   for (let i=0; i<75; i++) spin(db,'first','r'+i,now);
+  assert.equal(reserve(db,'forms',21,{now,deadline,shippingCountry:'IL'}).remaining,20);
+  for (let i=0;i<20;i++) assert.equal(spin(db,'forms','f'+i,now).history[i].sku,'6961136652843');
   for (const shippingCountry of ['SI','IL']) {
     const result = reserve(db,shippingCountry,1,{now,deadline,shippingCountry});
     assert.equal(result.remaining,0);
     assert.ok(result.prizes.every(p=>p.chance===0));
     assert.equal(spin(db,shippingCountry,'request',now).exhausted,true);
   }
-  assert.equal(reserve(db,'DE',152,{now,deadline,shippingCountry:'DE'}).remaining,77);
+  assert.equal(reserve(db,'DE',152,{now,deadline,shippingCountry:'DE'}).remaining,57);
   assert.ok(blocked.includes(spin(db,'DE','request',now).history[0].prizeId));
 });
 
@@ -93,7 +95,7 @@ test('an address conflict freezes the original hold, even past the deadline, unt
   reserve(db,'first',74,{now,deadline:now+10,shippingCountry:'SI'});
   reserve(db,'other',3,{now,deadline,shippingCountry:'DE'});
   const first = spin(db,'other','a',now).history[0];
-  const updated = reserve(db,'other',3,{now,deadline,shippingCountry:'IL'});
+  const updated = reserve(db,'other',3,{now,deadline,shippingCountry:'SI'});
   assert.equal(updated.remaining,2);
   assert.equal(updated.conflict,true);
   assert.deepEqual(spin(db,'other','a',now).history,[first]);
@@ -187,4 +189,29 @@ test('all card sectors can sell out before gifts, all 152 awards respect SKU and
     ['10000067','10000068','10000069','10000067','10000068','10000069']);
   assert.ok(end.prizes.every(p=>p.remaining===0 && p.chance===0));
   assert.equal(spin(db, 'A', 'extra', now).exhausted, true);
+});
+
+test('legacy IL holds remain playable without an israel counter and cannot consume SI holds', () => {
+  const db = database();
+  reserve(db,'old',1,{now,deadline,shippingCountry:'SI'});
+  const key = 'wheel:v4:order:old';
+  db.put(key,{...db.get(key),shippingCountry:'IL'});
+  const pool = db.get('wheel:v4:inventory');
+  delete pool.byRule.israel;
+  db.put('wheel:v4:inventory',pool);
+  reserve(db,'si',74,{now,deadline,shippingCountry:'SI'});
+  assert.equal(reserve(db,'il',21,{now,deadline,shippingCountry:'IL'}).remaining,20);
+  assert.deepEqual(state(db,'il',now).prizes.filter(p=>p.chance).map(p=>p.id),['gift-8']);
+  assert.ok(state(db,'old',now).prizes[7].chance>0);
+  assert.equal(spin(db,'old','a',now).remaining,0);
+  assert.equal(poolState(db).reserved,94);
+});
+
+test('address change respects both nested pools', () => {
+  const db = database();
+  reserve(db,'si',75,{now,deadline,shippingCountry:'SI'});
+  reserve(db,'il',20,{now,deadline,shippingCountry:'IL'});
+  assert.equal(reserve(db,'il',20,{now,deadline,shippingCountry:'SI'}).conflict,true);
+  assert.equal(reserve(db,'si',75,{now,deadline,shippingCountry:'IL'}).conflict,false);
+  assert.equal(reserve(db,'il',20,{now,deadline,shippingCountry:'SI'}).conflict,false);
 });

@@ -1,3 +1,4 @@
+import {isShortCode} from './card-code.mjs';
 import { cancelled, countryOf, fault, paid } from './shopify.mjs';
 
 // Shopify Admin GraphQL 2026-10. Each retry receives the same persisted award and code.
@@ -363,6 +364,7 @@ export async function deliverGift(args) {
   if (current.gift) return finish(current);
   verify(current.fingerprint === before.fingerprint);
   beforeFulfillment(current.order);
+  await args.checkInventory?.(variantId);
   state = { ...state, phase:'committing' };
   await checkpoint(state);
   const result = await mutate(admin, 'commit', 'orderEditCommit', { id:draft.id, marker });
@@ -377,7 +379,7 @@ const sameSecond = (date, timestamp) => Math.floor(Date.parse(date) / 1000) === 
 
 async function cardIdentity({ env, order, award, code }) {
   validateAward(order?.id, award, 'card');
-  verify(typeof code === 'string' && /^[a-zA-Z0-9-]{12,128}$/.test(code) && (!award.code || award.code === code) &&
+  verify(typeof code === 'string' && (isShortCode(code) || /^[a-zA-Z0-9-]{12,128}$/.test(code)) && (!award.code || award.code === code) &&
     [25, 50, 75, 100, 200].includes(award.amount) &&
     Number.isSafeInteger(award.createdAt) && award.createdAt > 0 &&
     award.expiresAt === award.createdAt + CARD_VALIDITY && Number.isFinite(new Date(award.expiresAt).getTime()),

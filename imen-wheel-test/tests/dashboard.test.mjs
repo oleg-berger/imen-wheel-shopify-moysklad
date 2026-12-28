@@ -47,7 +47,7 @@ function sample() {
   return {
     timezone:'Europe/Berlin',start:now-3600000,close:now+3600000,
     pool:{free:1,reserved:1,paused:false,closed:false,prizes},
-    groups:{DE:prizes,SI:[{...p,chance:6.94444}],GB:[{...p,reason:'shipping-restricted',chance:0}]},
+    groups:{DE:prizes,SI:[{...p,chance:6.94444}],IL:[{...p,chance:9.12345}],GB:[{...p,reason:'shipping-restricted',chance:0}]},
     orders:[{orderId,name:'#54321',history,country:'SI',currency:'USD',amount:'216.00',cents:18000,simulated:true,
       entitled:3,allocated:3,remaining:1,paidAt:now,dueAt:now+180000,remindAt:now+60000,reminder:'queued',
       email:'buyer@example.test',checkoutToken:'SECRET',address:'Home address'}],
@@ -273,7 +273,8 @@ test('HTML renders all seven Russian sections with CSP, scoped controls and coun
   const cases=[
     ['overview','Фонд попыток','Ближайшие автопрокрутки','Результаты'],
     ['prizes','Сектор и SKU','Отключённые позиции','12345678','1,31579'],
-    ['prizes&group=SI','6,94444','Словения и Израиль'],
+    ['prizes&group=SI','6,94444','Словения'],
+    ['prizes&group=IL','9,12345','Израиль'],
     ['prizes&group=GB','Ограничение доставки','0 %'],
     ['orders','216.00 USD','180,00','Имитация','Добавлено за 0 €','Вручную','Автоматически','id="search"'],
     ['schedule','Напоминание','План розыгрыша','В очереди'],

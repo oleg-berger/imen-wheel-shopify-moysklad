@@ -1,0 +1,14 @@
+
+[metaobjects.app.imen_wheel_gifts]
+name = "IMÉN Wheel Gifts"
+access.admin = "merchant_read"
+
+[metaobjects.app.imen_wheel_gifts.fields.order_number]
+name = "Shopify order ID"
+type = "single_line_text_field"
+required = true
+
+[metaobjects.app.imen_wheel_gifts.fields.details]
+name = "Gift list and language"
+type = "single_line_text_field"
+required = true

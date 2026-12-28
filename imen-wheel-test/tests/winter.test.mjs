@@ -1,3 +1,4 @@
+import {newCardCode} from '../worker/card-code.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
@@ -137,10 +138,10 @@ test('T05/T12 manual code, redemption on another paid order, no automatic code e
   await f.drain();
   const award = (await f.play(order)).history[0];
   assert.equal(award.amount,200);
-  assert.match(award.code,/^IMEN-/);
+  assert.match(award.code,/^IMEN-[2-9A-HJ-KM-NP-Z]{6}$/);
   assert.equal(f.mail.length,1);
   const next = f.create(30);
-  next.discountCodes = [award.code];
+  next.discountCodes = [award.code.toLowerCase()];
   await f.event(next);
   f.advance(190000);
   await f.drain();
@@ -267,7 +268,7 @@ test('T15 email failure and Telegram failure cannot consume a second gift or lea
 
 test('T16 one country exhausted does not end the global campaign',async t=>{
   const f = fixture(t);
-  await f.event(f.create(75*60,'IL'));
+  await f.event(f.create(95*60,'IL'));
   const unavailable = f.create(60,'SI');
   await f.event(unavailable);
   const germany = f.create(60);
@@ -399,4 +400,35 @@ test('T14 throttling backs off and a duplicate callback never obtains the same l
   await Promise.all([f.app.consume(job.id),f.app.consume(job.id)]);
   assert.equal(poolState(f.storage.kv).reserved,1);
   assert.equal(f.app.engine.meta(order.id).paidAt,start);
+});
+
+test('short codes skip occupied values and biased bytes',()=>{
+  let n = 0;
+  const code = newCardCode(c=>c==='IMEN-222222', bytes=>bytes.fill(n++).fill(255,0,2));
+  assert.equal(code,'IMEN-333333');
+  assert.throws(()=>newCardCode(()=>true),/CODE_COLLISION/);
+});
+
+test('existing long codes remain redeemable without reissue',async t=>{
+  const f = fixture(t);
+  drawAt(t,0.999);
+  const order = f.create(60);
+  await f.event(order);
+  await f.play(order,1);
+  const engine = f.app.engine;
+  const award = engine.read(order.id).history[0];
+  const code = 'IMEN-' + 'AB12'.repeat(8);
+  const key = 'wheel:v4:order:'+order.id;
+  const saved = engine.kv.get(key);
+  engine.kv.delete('redeem:'+award.code);
+  saved.history[0].code = code;
+  engine.kv.put(key,saved);
+  engine.kv.put('redeem:'+code,{id:order.id,awardId:award.id});
+  await f.drain();
+  assert.equal((await f.play(order)).history[0].code,code);
+  const next = f.create(30);
+  next.discountCodes = [code];
+  await f.event(next);
+  assert.equal(f.status(order.id).history[0].status,'redeemed');
+  assert.equal(f.status(order.id).history[0].code,code);
 });

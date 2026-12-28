@@ -111,6 +111,15 @@ summary { color:var(--hover) }
 input[type="search"] { min-width:210px; max-width:100% }
 input::placeholder { color:#a6a6a6 }
 dialog { padding:0; width:min(410px,92vw); color:white; background:var(--panel); border:1px solid #444; border-radius:18px }
+.supply { display:grid; grid-template-columns:1fr 1fr; gap:9px 14px; border-top:1px solid var(--line); padding-top:12px }
+.supply b,.supply span { grid-column:1/-1 }
+.supply span { color:var(--muted); font-size:13px }
+.supply input { width:100% }
+dialog:has(#refill:not([hidden])),dialog:has(#stock:not([hidden])) { width:min(620px,94vw) }
+#preview { max-height:32vh; overflow:auto; min-width:0 }
+#preview summary { cursor:pointer; color:var(--accent); padding:6px 0 }
+#preview td,#preview th { padding:8px 5px; white-space:normal }
+#preview table { min-width:360px }
 dialog::backdrop { background:rgba(0,0,0,.65) }
 form,fieldset { display:grid; gap:18px; min-width:0; border:none; padding:0 }
 form { padding:26px }
