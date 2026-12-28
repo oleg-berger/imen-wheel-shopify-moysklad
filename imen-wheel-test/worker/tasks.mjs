@@ -1,9 +1,10 @@
-import {Engine, completeAward, ref, present} from './engine.mjs';
-import {orderQuery,mailContact,fault,paid,checkShop,Shopify} from './shopify.mjs';
+import {Engine, completeAward, ref, present, batchMode, batchKey, giftList} from './engine.mjs';
+import {orderQuery,mailContact,fault,paid,cancelled,checkShop,Shopify} from './shopify.mjs';
 import {customerOwnsOrder} from './checkout-context.mjs';
 import {checkoutKey, CheckoutHints} from './checkout-preflight.mjs';
 import {readInventory} from './inventory.mjs';
 import {stockDetails,reconcileSupply,updateAward,releaseAward} from './campaign.mjs';
+import {deliverBatch,inspectBatch} from './gift-batch.mjs';
 import {deliverGift,issueCard,revokeCard,verifyGiftReturn} from './rewards.mjs';
 import {mailContent,writeCounter,handoff,optedIn,testRecipient,claimReminder} from './mail.mjs';
 import {telegram,telegramText} from './telegram.mjs';
@@ -57,11 +58,18 @@ export class Runner {
     });
   }
 
-  accountPending(rows) {
+  accountPending(rows,except) {
     // A prize leaves the wheel immediately, but Shopify deducts it only at order edit commit.
     for (const id of this.jobs.purchases()) {
+      if (id===except) continue;
+      const phase=this.kv.get(batchKey(id))?.phase;
       for (const a of this.kv.get('wheel:v4:order:'+id)?.history ?? []) {
         if (a.kind==='gift' && !completeAward(a) && rows[a.sku]) {
+          // An ambiguous commit can already be reflected in Shopify stock. Keep
+          // the obligation for other orders, but don't make an irreversible cut.
+          if (phase==='committing' || phase==='reconciling') {
+            rows[a.sku].uncertainUnits=(rows[a.sku].uncertainUnits ?? 0)+1;
+          }
           rows[a.sku].pending = (rows[a.sku].pending ?? 0)+1;
         }
       }
@@ -83,6 +91,7 @@ export class Runner {
   }
   async play(input,sub,action) {
     const {orderId:id,checkoutToken,requestId} = input;
+    if (this.cancellationRecorded(id)) return {attempts:0};
     if (action === 'state' && checkoutToken && !this.engine.meta(id)) {
       const key = await checkoutKey(checkoutToken);
       const job = this.jobs.get('sync/paid/'+id);
@@ -112,6 +121,7 @@ export class Runner {
       }
       if (action==='spin' && !this.engine.award(id,requestId)) await this.refreshStock();
       return this.transaction(()=>{
+        if (this.cancellationRecorded(id)) return {attempts:0};
         let snapshot = this.engine.sync(order,dates,null,now);
         if (snapshot.pending) return {pending:true};
         if (action === 'spin') snapshot = this.engine.draw(id,requestId,'manual',now);
@@ -121,9 +131,27 @@ export class Runner {
   }
   record({id,event,paidAt}) {
     // A stable key keeps the first payment timestamp even if Shopify redelivers with a new event ID.
-    if (!paidAt && !this.engine.meta(id) && !this.jobs.get('sync/paid/'+id)) return;
+    // A signed cancellation can precede the first delivery of orders/paid.
+    // Keep its durable job even if there is no reservation to unwind yet.
+    if (!paidAt && !event.startsWith('orders/cancelled/') && !this.engine.meta(id) && !this.jobs.get('sync/paid/'+id)) return;
     const key = paidAt ? 'paid/'+id : event+'/'+id;
-    this.jobs.add('sync',id,{key,data:{paidAt}});
+    const from=Date.parse(this.env.GIFT_BATCH_FROM);
+    const until=this.env.GIFT_BATCH_UNTIL ? Date.parse(this.env.GIFT_BATCH_UNTIL) : Infinity;
+    const giftDeliveryMode=paidAt && paidAt>=from && paidAt<until ? 'batch-v1' : undefined;
+    this.jobs.add('sync',id,{key,data:{paidAt,giftDeliveryMode}});
+  }
+  cancellationRecorded(id) {
+    // A signed cancellation may be queued behind this job while Shopify reads
+    // still show the pre-cancellation order.
+    return !!this.jobs.rows("SELECT 1 FROM work WHERE orderId=? AND type='sync' AND id LIKE 'sync/orders/cancelled/%' LIMIT 1",id).length;
+  }
+  requireActive(id) {
+    if (this.cancellationRecorded(id)) throw fault('CANCELLATION_PENDING');
+  }
+  lastOrderChange(id) {
+    // INSERT OR IGNORE preserves rowid on redelivery. A new order/refund
+    // webhook can arrive while a serial job is awaiting Shopify.
+    return this.jobs.rows("SELECT max(rowid) AS revision FROM work WHERE orderId=? AND type='sync'",id)[0].revision;
   }
   async run(id) {
     const job = this.jobs.claim(id,Date.now());
@@ -137,7 +165,7 @@ export class Runner {
           else if (result === 'blocked') this.jobs.change(job,'queued','WAITING_FOR_DELIVERY',Date.now()+300000);
           else {
             this.jobs.change(job,result || 'done');
-            if (job.type === 'delivery') this.jobs.wake(job.orderId);
+            if (job.type === 'delivery' || job.type==='giftBatch') this.jobs.wake(job.orderId);
           }
         });
       } catch (error) {
@@ -147,23 +175,39 @@ export class Runner {
           const {orderId,awardId,type} = job;
           const award = awardId && this.engine.award(orderId,awardId);
           if (type === 'delivery' && award && !completeAward(award)) updateAward(this.kv,orderId,awardId,{status:'failed'});
+          if (type==='giftBatch' && this.kv.get(batchKey(orderId))?.phase!=='done') {
+            for (const a of this.engine.read(orderId).history) {
+              if (a.kind==='gift' && !completeAward(a)) updateAward(this.kv,orderId,a.id,{status:'failed'});
+            }
+          }
+          // sync() already reports this address conflict once per order and country.
+          if (error.code==='COUNTRY_CONFLICT' && orderId && this.engine.read(orderId).conflict) return;
           if (type !== 'telegram') this.engine.notify('error-'+job.id,'review',orderId,{
             stage:type,awardId,prize:award?.label,error:this.jobs.get(job.id).error,
           });
         });
       }
     };
-    if (job.type === 'telegram') await work();
+    if (job.type === 'telegram' && job.id!=='telegram/gift-summary-'+job.orderId) await work();
     else await this.serial(job.orderId,work);
   }
   async execute(job) {
     const {orderId:id,type,awardId} = job;
     const {engine,admin,kv,env} = this;
     if (type === 'auto' && engine.manualOnly(id)) return 'skipped';
-    const sending = ()=>this.jobs.change(job,'sending');
+    const sending = ()=>{
+      if (type!=='telegram' || job.id==='telegram/gift-summary-'+id) this.requireActive(id);
+      this.jobs.change(job,'sending');
+    };
     if (type === 'telegram') {
       const meta = id && (engine.meta(id) || {orderId:id});
-      await telegram(env,telegramText(env,JSON.parse(job.payload),meta),sending);
+      const event=JSON.parse(job.payload);
+      if (event.type==='giftSummary') {
+        const gifts=await this.summaryGifts(id);
+        if (!gifts) return 'skipped';
+        event.gifts=gifts;
+      }
+      await telegram(env,telegramText(env,event,meta),sending);
       return 'sent';
     }
     // A failed earlier edit may need a manager. Wait for its receipt instead of
@@ -176,6 +220,7 @@ export class Runner {
       if (snapshot.history[index]?.kind === 'gift' &&
           snapshot.history.slice(0,index).some(a=>a.kind==='gift' && !completeAward(a))) return 'blocked';
     }
+    if (type==='sync' && !engine.meta(id) && this.cancellationRecorded(id)) return 'skipped';
     const {order,dates} = await this.inspect(id);
     if (type === 'returnGift') {
       const award=engine.award(id,awardId);
@@ -191,9 +236,18 @@ export class Runner {
         return 'done';
       });
     }
-    const payment = type === 'sync' ? JSON.parse(job.payload).paidAt : null;
+    const paymentEvent=type==='sync' ? JSON.parse(job.payload) : null;
+    const payment=paymentEvent?.paidAt ?? null;
     if (payment && !engine.meta(id)) await this.refreshStock();
-    let snapshot = this.transaction(()=>engine.sync(order,dates,payment));
+    if (!cancelled(order) && this.cancellationRecorded(id)) {
+      if (!engine.meta(id)) return 'skipped';
+      if (type==='flow') {
+        await writeCounter(admin,engine.meta(id),0,kv.get('flow:'+id)?.until);
+        return;
+      }
+      throw fault('CANCELLATION_PENDING');
+    }
+    let snapshot = this.transaction(()=>engine.sync(order,dates,payment,Date.now(),paymentEvent?.giftDeliveryMode));
     if (!snapshot) return 'skipped';
     const meta = engine.meta(id);
     if (type === 'flow') {
@@ -213,6 +267,11 @@ export class Runner {
       });
       return;
     }
+    if (type==='giftBatch' && snapshot.cancelled) {
+      const state=kv.get(batchKey(id));
+      if (!['committing','reconciling'].includes(state?.phase)) return state?.phase==='done' ? 'done' : 'skipped';
+      return this.batch(job,snapshot,order);
+    }
     if (snapshot.cancelled) return 'skipped';
     if (snapshot.pending) throw fault('COUNTRY_UNKNOWN');
     if (snapshot.conflict && type !== 'sync') throw fault('COUNTRY_CONFLICT');
@@ -229,14 +288,17 @@ export class Runner {
           if (!snapshot.remaining || snapshot.cancelled) break;
         }
         await this.refreshStock();
+        this.requireActive(id);
         snapshot = this.transaction(()=>engine.draw(id,'wheel-spin-'+(snapshot.history.length+1),'auto'));
       }
       return snapshot.remaining ? 'wait' : 'done';
     }
+    if (type==='giftBatch') return this.batch(job,snapshot,order);
     if (type === 'delivery') return env.INVENTORY_LOCATION_ID ?
       this.serial('inventory',()=>this.deliver(job,order,snapshot)) : this.deliver(job,order,snapshot);
     if (type === 'reminder' && (!snapshot.remaining || Date.now() >= meta.dueAt)) return 'skipped';
     const contact = await mailContact(admin,env,id,type === 'reminder');
+    this.requireActive(id);
     if (!contact || !paid(contact) || !contact.email) return 'skipped';
     if (type === 'reminder') {
       if (!optedIn(contact)) {
@@ -259,6 +321,7 @@ export class Runner {
         if (Date.now() >= meta.dueAt) return 'skipped';
         // An upsert is idempotent even if the first response was lost. It
         // confirms only the handoff, never a send or a successful delivery.
+        this.requireActive(id);
         await handoff(admin,meta,snapshot.remaining);
         return 'handed_off';
       }
@@ -284,13 +347,101 @@ export class Runner {
     }
     return 'sent';
   }
+  async checkBatchStock(id,items,snapshot) {
+    if (!this.env.INVENTORY_LOCATION_ID) return;
+    const rows=await readInventory(this.admin,this.env.INVENTORY_LOCATION_ID);
+    this.accountPending(rows,id);
+    const needed=new Map();
+    for (const item of items) needed.set(item.sku,(needed.get(item.sku)||0)+1);
+    for (const [sku,count] of needed) {
+      const row=rows[sku];
+      const sector=snapshot.history.find(a=>a.sku===sku).sector;
+      const safety=stockDetails(this.kv,sector).lines.find(l=>l.sku===sku)?.safety;
+      if (!row || row.variantId!==items.find(i=>i.sku===sku).variantId ||
+          !Number.isSafeInteger(row.available) || !(row.available-safety-(row.pending||0)>=count))
+        throw fault('INVENTORY_SHORTAGE');
+    }
+  }
+  async batch(job,snapshot,order) {
+    const {engine,kv,env,admin,jobs}=this;
+    const id=job.orderId, key=batchKey(id), state=kv.get(key);
+    const revision=this.lastOrderChange(id);
+    const expected=JSON.parse(job.payload).items;
+    const checkCurrent=()=>{
+      const current=engine.read(id);
+      if (!current.cancelled && this.cancellationRecorded(id)) throw fault('CANCELLATION_PENDING');
+      if (!batchMode(engine.meta(id)) || current.remaining || current.cancelled!==snapshot.cancelled ||
+          (!current.cancelled && (current.conflict || current.pending)) || !expected?.length ||
+          JSON.stringify(giftList(current))!==JSON.stringify(expected)) throw fault('STATE_MISMATCH');
+    };
+    checkCurrent();
+    if (state?.phase==='done') return 'done';
+    this.transaction(()=>{
+      for (const item of expected) {
+        const a=engine.award(id,item.id);
+        if (completeAward(a)) throw fault('STATE_MISMATCH');
+        updateAward(kv,id,item.id,{status:'adding'});
+      }
+    });
+    return deliverBatch({
+      admin,env,orderId:id,items:structuredClone(expected),state,cancelled:snapshot.cancelled,
+      country:snapshot.cancelled ? state.country : snapshot.shippingCountry,
+      checkCurrent:()=>{
+        checkCurrent();
+        if (revision!==this.lastOrderChange(id)) throw fault('ORDER_CHANGED');
+      },checkpoint:next=>kv.put(key,next),
+      checkStock:items=>this.checkBatchStock(id,items,snapshot),
+      withInventory:fn=>env.INVENTORY_LOCATION_ID ? this.serial('inventory',fn) : fn(),
+      confirm:({receipts,count},progress)=>this.transaction(()=>{
+        checkCurrent();
+        for (const {id:awardId,variantId,lineId} of receipts) {
+          updateAward(kv,id,awardId,{status:'current',variantId,lineId});
+        }
+        kv.put(key,{phase:'done',receipts,editId:progress.editId,orderId:id});
+        if (snapshot.cancelled) {
+          if (order.cancelledAt) engine.queueGiftReturns(id,engine.read(id));
+          else engine.notify('batch-refund-'+id,'review',id,{stage:'giftBatch',error:'CANCEL_REVIEW'});
+        } else {
+          if (receipts.length>=2) engine.notify('gift-summary-'+id,'giftSummary',id);
+          if (count>250) engine.notify('long-order-'+id,'longOrder',id);
+          jobs.wake(id);
+        }
+        return 'done';
+      }),
+    });
+  }
+  async summaryGifts(id) {
+    const {engine,kv,admin,env}=this;
+    const state=kv.get(batchKey(id));
+    if (!batchMode(engine.meta(id)) || state?.phase!=='done' || state.receipts.length<2 ||
+        engine.read(id).cancelled) return null;
+    const {order,dates}=await this.inspect(id);
+    const snapshot=this.transaction(()=>engine.sync(order,dates,null));
+    if (snapshot.cancelled) return null;
+    if (snapshot.conflict || snapshot.pending || snapshot.remaining) throw fault('RECONCILE_REQUIRED');
+    const gifts=snapshot.history.filter(a=>a.kind==='gift');
+    const lines=gifts.map(({id,sku,variantId,lineId})=>({id,sku,variantId,lineId}));
+    if (gifts.some(a=>a.status!=='current' || a.released) ||
+        JSON.stringify(lines)!==JSON.stringify(state.receipts)) throw fault('RECONCILE_REQUIRED');
+    const check=await inspectBatch({admin,env,orderId:id,country:snapshot.shippingCountry},lines);
+    if (JSON.stringify(check.receipts)!==JSON.stringify(lines)) throw fault('RECONCILE_REQUIRED');
+    if (this.cancellationRecorded(id)) return null;
+    return gifts.map(a=>({sku:a.sku,label:a.label,variantId:a.variantId,
+      variantLabel:a.variantLabel || check.versions.get(a.id)}));
+  }
   async deliver(job,order,snapshot) {
     const {orderId:id,awardId} = job;
-    const {env,admin,kv,engine,jobs} = this;
+    const {env,kv,engine,jobs} = this;
+    // Recheck before each external operation, including after a slow lookup.
+    const admin=(query,variables)=>{
+      this.requireActive(id);
+      return this.admin(query,variables);
+    };
     const award = engine.award(id,awardId);
     if (!award || completeAward(award)) return 'skipped';
     updateAward(kv,id,awardId,{status:'adding'});
     if (award.kind === 'gift') {
+      if (batchMode(engine.meta(id))) throw fault('STATE_MISMATCH');
       const key = 'edit:'+ref(id,awardId);
       const {variantId} = await deliverGift({admin,orderId:id,env,award,country:snapshot.shippingCountry,
         checkInventory:variantId=>this.checkDelivery(award.sku,variantId,award.sector),

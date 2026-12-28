@@ -4,6 +4,10 @@ import {cost, paid, cancelled, countryOf, fault} from './shopify.mjs';
 import {wheelLanguage} from '../wheel-language.mjs';
 import {wheelOrder} from '../shared/wheel-layout.mjs';
 
+export const batchKey = id => 'giftBatch:'+id;
+export const batchMode = meta => meta?.giftDeliveryMode === 'batch-v1';
+export const giftList = snapshot => snapshot.history.filter(a=>a.kind==='gift' && !a.released)
+  .map(({id,sku})=>({id,sku}));
 export const metaKey = id => 'payment:' + id;
 export const ref = (id,awardId) => id + '/' + awardId;
 export const completeAward = a => ['current','issued','redeemed','revoked','cancelled'].includes(a.status);
@@ -13,6 +17,7 @@ const mask = code => code ? '••••-' + code.slice(isShortCode(code) ? -2 
 export function present(snapshot,meta,now,manualOnly=false) {
   if (!snapshot.allocated && !snapshot.history.length) return {attempts:0};
   return {
+    ...(batchMode(meta) ? {giftDeliveryMode:'batch-v1'} : {}),
     allocated:snapshot.allocated, remaining:snapshot.cancelled ? 0 : snapshot.remaining,
     conflict:snapshot.conflict, automatic:!manualOnly && now >= meta.dueAt,
     // Omit the timestamp: the existing client treats null as already expired.
@@ -66,7 +71,7 @@ export class Engine {
       }
     }
   }
-  sync(order,dates,paidAt,now=Date.now()) {
+  sync(order,dates,paidAt,now=Date.now(),giftDeliveryMode) {
     const id = order.id;
     let meta = this.meta(id);
     const first = !meta;
@@ -80,6 +85,7 @@ export class Engine {
       if (!money.entitled) return null;
       meta = {...money,orderId:id,name:order.name,paidAt,remindAt:paidAt+dates.remindAfter,
         dueAt:paidAt+dates.automaticAfter, language:wheelLanguage(order.customerLocale).lang};
+      if (giftDeliveryMode==='batch-v1') meta.giftDeliveryMode=giftDeliveryMode;
       this.kv.put('dates',dates);
       this.jobs.sql.exec('INSERT INTO purchases(id,paidAt) VALUES (?,?)',id,paidAt);
       this.kv.put(metaKey(id),meta);
@@ -121,8 +127,10 @@ export class Engine {
       this.thresholds(pool.free,poolState(this.kv).free);
     }
     this.kv.put(metaKey(id),meta);
-    if (!next.remaining && !next.pending) this.finishAttempts(id);
-    if (next.conflict) this.notify('conflict-'+id+'-'+country,'review',id,{error:'COUNTRY_CONFLICT'});
+    this.finishAttempts(id,next,before.remaining>0);
+    if (next.conflict) this.notify('conflict-'+id+'-'+country,'review',id,{
+      error:'COUNTRY_CONFLICT',stage:this.jobs.get('giftBatch/'+id) ? 'giftBatch' : 'sync',
+    });
     if (!next.conflict && !next.pending && (before.conflict || before.pending)) {
       this.jobs.wake(id);
       for (const job of this.jobs.rows("SELECT id FROM work WHERE orderId=? AND status='failed' AND error IN ('COUNTRY_CONFLICT','COUNTRY_UNKNOWN')",id)) this.jobs.retry(job.id);
@@ -139,7 +147,9 @@ export class Engine {
   }
   cancel(id,before,cancelledAt) {
     reduce(this.kv,id,0,true);
-    this.jobs.stop(id);
+    const batch=this.kv.get(batchKey(id));
+    const uncertain=batch?.phase==='committing' || batch?.phase==='reconciling';
+    this.jobs.stop(id,uncertain || batch?.phase==='done');
     this.refreshFlow(id);
     if (cancelledAt) this.queueGiftReturns(id,before);
     else this.kv.put(metaKey(id),{...this.meta(id),awaitingCancellation:true});
@@ -148,9 +158,12 @@ export class Engine {
       const phase = this.kv.get('edit:'+key)?.phase;
       if (award.kind === 'card' && award.status !== 'redeemed') {
         this.jobs.add('revoke',id,{key,awardId:award.id});
-      } else if (award.kind === 'gift' && award.status !== 'current' && !['committing','done'].includes(phase)) {
+      } else if (award.kind === 'gift' && award.status !== 'current' && !uncertain && !['committing','done'].includes(phase)) {
         updateAward(this.kv,id,award.id,{status:'cancelled'});
         releaseAward(this.kv,id,award.id);
+      } else if (uncertain && award.kind==='gift') {
+        // The original batch task must reconcile the whole order before any unit is released.
+        continue;
       } else if (!cancelledAt || award.kind!=='gift' || award.status!=='current') {
         this.notify('review-'+key,'review',id,{awardId:award.id,error:'CANCEL_REVIEW'});
       }
@@ -161,8 +174,16 @@ export class Engine {
     // The marketing workflow is triggered once. Keep the live counter current until its deadline.
     if (this.kv.get('flow:'+id)) this.jobs.add('flow',id,{key:id+'/'+crypto.randomUUID()});
   }
-  finishAttempts(id) {
+  finishAttempts(id,next,justFinished) {
+    if (next.remaining || next.cancelled) return;
+    // A refund can consume the last unused attempt between chunks of automatic draws.
+    // Do not manufacture an email for an old, already completed order during a later sync.
+    if (justFinished && next.history.some(a=>a.mode==='auto')) this.jobs.add('summary',id);
+    if (next.pending) return;
     this.jobs.sql.exec("UPDATE work SET status='skipped' WHERE orderId=? AND status='queued' AND type IN ('auto','reminder')",id);
+    if (next.conflict || !batchMode(this.meta(id)) || this.jobs.get('giftBatch/'+id)) return;
+    const items=giftList(next);
+    if (items.length) this.jobs.add('giftBatch',id,{data:{items}});
   }
   draw(id,requestId,mode,now=Date.now()) {
     const before = this.read(id);
@@ -184,11 +205,10 @@ export class Engine {
       updateAward(this.kv,id,requestId,{code});
       this.kv.put(codeKey(code),{id,awardId:requestId});
     }
-    this.jobs.add('delivery',id,{key:ref(id,requestId),awardId:requestId});
-    if (!next.remaining) {
-      this.finishAttempts(id);
-      if (mode === 'auto') this.jobs.add('summary',id);
+    if (award.kind==='card' || !batchMode(this.meta(id))) {
+      this.jobs.add('delivery',id,{key:ref(id,requestId),awardId:requestId});
     }
+    this.finishAttempts(id,next,true);
     this.refreshFlow(id);
     return this.read(id);
   }
@@ -210,7 +230,7 @@ export class Engine {
     const pool = poolState(this.kv);
     if (pool.reserved || this.jobs.get('telegram/final') || !(pool.closed || now >= this.kv.get('dates')?.close)) return;
     if (!this.jobs.rows('SELECT id FROM purchases LIMIT 1').length) return;
-    if (this.jobs.rows(`SELECT id FROM work WHERE type IN ('delivery','auto','sync','revoke','returnGift')
+    if (this.jobs.rows(`SELECT id FROM work WHERE type IN ('delivery','giftBatch','auto','sync','revoke','returnGift')
         AND status NOT IN ('done','skipped') LIMIT 1`).length) return;
     const {orders,jobs} = this.view();
     const awards = orders.flatMap(o=>o.history);
@@ -246,8 +266,11 @@ export class Engine {
     }
     if (type === 'checkGift') {
       const job=this.jobs.get(jobId);
-      if (job?.type!=='delivery' || job.status!=='done') throw fault('RETRY_DENIED');
-      const {orderId:id,awardId}=job;
+      if (job?.status!=='done' || !['delivery','giftBatch'].includes(job.type)) throw fault('RETRY_DENIED');
+      const id=job.orderId;
+      const awardId=job.type==='giftBatch' ? action.awardId : job.awardId;
+      if (job.type==='giftBatch' && !this.kv.get(batchKey(id))?.receipts?.some(r=>r.id===awardId))
+        throw fault('RETRY_DENIED');
       const award=this.award(id,awardId);
       const key=ref(id,awardId);
       if (!this.read(id).cancelled || award?.kind!=='gift' || award.status!=='current' ||
@@ -267,7 +290,7 @@ export class Engine {
           if (a.code) this.kv.delete(codeKey(a.code));
           this.kv.delete('edit:'+ref(id,a.id));
         }
-        for (const k of [metaKey(id),'wheel:v4:order:'+id,'flow:'+id]) this.kv.delete(k);
+        for (const k of [metaKey(id),batchKey(id),'wheel:v4:order:'+id,'flow:'+id]) this.kv.delete(k);
       }
       this.jobs.reset();
       this.kv.delete('wheel:v4:inventory');

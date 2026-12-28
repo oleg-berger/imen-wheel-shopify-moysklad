@@ -34,7 +34,7 @@ export class Jobs {
   }
   due(now) {
     return this.rows(`SELECT id,type,orderId,notified FROM work WHERE status='queued' AND due<=? AND notified<=?
-      ORDER BY CASE type WHEN 'sync' THEN 0 WHEN 'auto' THEN 1 WHEN 'delivery' THEN 2 ELSE 3 END,due,rowid LIMIT 24`,now,now);
+      ORDER BY CASE type WHEN 'sync' THEN 0 WHEN 'auto' THEN 1 WHEN 'delivery' THEN 2 WHEN 'giftBatch' THEN 2 ELSE 3 END,due,rowid LIMIT 24`,now,now);
   }
   claim(id,now) {
     return this.rows(`UPDATE work SET status='running',notified=0
@@ -67,7 +67,9 @@ export class Jobs {
       Date.now() + Math.min(300_000, 2_000 * 2**job.tries),tries);
     return status;
   }
-  stop(id) {
+  stop(id,keepBatch=false) {
+    if (!keepBatch) this.sql.exec("UPDATE work SET status='skipped' WHERE orderId=? AND type='giftBatch' AND status IN ('queued','failed')",id);
+    this.sql.exec("UPDATE work SET status='skipped' WHERE id=? AND status='queued'",'telegram/gift-summary-'+id);
     this.sql.exec("UPDATE work SET status='skipped' WHERE orderId=? AND status IN ('queued','failed') AND type IN ('auto','reminder','receipt','summary','delivery','sync')",id);
   }
   report() {

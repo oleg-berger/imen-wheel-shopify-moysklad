@@ -17,6 +17,7 @@ const reasons = {
 };
 const statuses = {
   returned:'Возвращено в фонд',
+  waiting:'Выиграно, ждём завершения игры',confirmed:'Подтверждено в Shopify',review:'Требуется проверка',
   won:'Выигрыш сохранён',adding:'Добавляем в заказ',current:'Добавлено за 0 €',issued:'Код выдан',
   redeemed:'Использован',revoked:'Аннулирован',cancelled:'Отменено',expired:'Срок истёк',
   queued:'В очереди',running:'В процессе',sent:'Отправлено',done:'Выполнено',skipped:'Пропущено',
@@ -25,10 +26,12 @@ const statuses = {
 };
 const jobs = {
   returnGift:'Проверка возврата подарка',
-  sync:'Сверка заказа',auto:'Авторозыгрыш',reminder:'Напоминание',delivery:'Выдача приза',revoke:'Отзыв кода',
+  sync:'Сверка заказа',auto:'Авторозыгрыш',reminder:'Напоминание',delivery:'Выдача приза',giftBatch:'Выдача набора подарков',revoke:'Отзыв кода',
   receipt:'Письмо с кодом',summary:'Письмо с итогами',telegram:'Telegram',flow:'Shopify Flow',
 };
 const problems = {
+  CANCELLATION_PENDING:'Shopify сообщил об отмене, ждём подтверждения статуса',
+  INVENTORY_SHORTAGE:'Недостаточно доступных единиц для выдачи',
   CARD_ISSUE_APPLIESONSUBSCRIPTION_INVALID:'При создании скидки Shopify отклонил параметр подписки',
   GIFT_REMOVAL_PENDING:'В отменённом заказе Shopify ещё есть активная строка подарка',
   SHOPIFY_UNAVAILABLE:'Shopify временно недоступен',FULFILLMENT_STARTED:'Сборка заказа уже началась',
@@ -80,8 +83,8 @@ const empty = text => `<p class="empty">${text}</p>`;
 const action = (text,heading,hint,data,tone='') =>
   `<button class="${tone}" type="button" data-change="${esc(JSON.stringify(data))}" data-heading="${esc(heading)}" data-hint="${esc(hint)}">${text}</button>`;
 function status(value) {
-  const tone = ['failed','uncertain'].includes(value) ? 'red' :
-    ['current','issued','redeemed','sent','done'].includes(value) ? 'green' :
+  const tone = ['failed','uncertain','review'].includes(value) ? 'red' :
+    ['current','confirmed','issued','redeemed','sent','done'].includes(value) ? 'green' :
     ['adding','won','running','queued','pending','scheduled'].includes(value) ? 'gold' : '';
   return badge(label(statuses,value),tone);
 }
@@ -188,19 +191,30 @@ function prizes(d,params) {
 function orders(d) {
   const completed = new Map(d.jobs.filter(j=>j.type==='delivery' && j.status==='done')
     .map(j=>[j.orderId+'/'+j.awardId,j.id]));
+  const batches = new Map(d.jobs.filter(j=>j.type==='giftBatch' && j.status==='done').map(j=>[j.orderId,j.id]));
+  function deliveryStatus(o,a) {
+    if (a.kind!=='gift') return a.status;
+    if (a.released) return 'returned';
+    if (o.giftDeliveryMode!=='batch-v1') return a.status;
+    if (a.status==='current') return 'confirmed';
+    if (a.status==='failed' || o.conflict) return 'review';
+    if (a.status==='won') return o.remaining ? 'waiting' : 'adding';
+    return a.status;
+  }
   const checked = new Set(d.jobs.filter(j=>j.type==='returnGift').map(j=>j.orderId+'/'+j.awardId));
   function returnControl(o,a) {
     const key=o.orderId+'/'+a.id;
     if (!d.admin || !o.cancelled || a.kind!=='gift' || a.status!=='current' ||
-        a.released || !completed.has(key) || checked.has(key)) return '';
+        a.released || (!completed.has(key) && !batches.has(o.orderId)) || checked.has(key)) return '';
     return action('Проверить возврат','Проверить возврат подарка',
       d.plainName(o.orderId)+' · '+a.label+'. В фонд вернётся только подтверждённый неотгруженный подарок.',
-      {type:'checkGift',jobId:completed.get(key)});
+      completed.has(key) ? {type:'checkGift',jobId:completed.get(key)} :
+        {type:'checkGift',jobId:batches.get(o.orderId),awardId:a.id});
   }
   const search = d.orders.length ? `<input type="search" id="search" autocomplete="off" aria-label="Номер заказа Shopify" placeholder="Номер заказа Shopify">` : '';
   return `<section>${title('Заказы · '+d.orders.length,search)}
     ${table(['Заказ','Оплата','Доставка','Положено','Выделено','Сыграно','Выигрыши и выдача'],d.orders.map(o=>{
-      const wins = o.history.map((a,i)=>`<div class="win"><b>${i+1}. ${esc(a.label)}</b> ${status(a.kind==='gift' && a.released?'returned':a.status)}${returnControl(o,a)}
+      const wins = o.history.map((a,i)=>`<div class="win"><b>${i+1}. ${esc(a.label)}</b> ${status(deliveryStatus(o,a))}${returnControl(o,a)}
         ${small([a.sku,a.variantLabel,a.mode==='auto' ? 'Автоматически' : 'Вручную'].filter(Boolean).map(esc).join(' · ')+' · '+d.time(a.createdAt))}</div>`);
       return [
         d.order(o)+small(d.time(o.paidAt)),esc(o.amount)+' '+esc(o.currency)+small(euro(o.cents == null ? null : o.cents/100)+

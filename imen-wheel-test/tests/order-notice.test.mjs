@@ -28,6 +28,28 @@ function setup(t,state='NOT_SUBSCRIBED') {
   t.mock.method(crypto,'getRandomValues',a=>a.fill(0));
   return {f,o,sent};
 }
+for(const state of ['SUBSCRIBED','NOT_SUBSCRIBED','UNSUBSCRIBED','PENDING']) {
+  test('P20 grouped delivery across Madrid midnight and consent '+state,async t=>{
+    const {f,o,sent}=setup(t,state);
+    f.env.GIFT_BATCH_FROM=new Date(payment).toISOString();
+    // All three awards use the same physical variant.
+    globalThis.crypto.getRandomValues.mock.mockImplementation(a=>a.fill(Math.floor(.16*2**32)));
+    await f.event(o);
+    await f.play(o,1);
+    f.advance(halfHour);
+    await f.drain();
+    assert.equal(f.shops.get(o.id).data.drafts.size,0);
+    assert.equal(sent.length,Number(state==='NOT_SUBSCRIBED'));
+    assert.equal(f.reminders.size,Number(state==='SUBSCRIBED'));
+    f.advance(5*halfHour);
+    await f.drain();
+    assert.equal(f.shops.get(o.id).data.applied.length,1);
+    assert.equal(f.app.jobs.get('summary/'+o.id).status,state==='SUBSCRIBED'?'handed_off':'sent');
+    assert.equal(f.app.jobs.get('telegram/gift-summary-'+o.id).status,'sent');
+    assert.equal(sent.length,Number(state==='NOT_SUBSCRIBED')+Number(state!=='SUBSCRIBED'));
+  });
+}
+
 test('never subscribed: one order notice at 30 min, live count, no Flow or notification edits',async t=>{
   const {f,o,sent}=setup(t);
   await f.event(o);

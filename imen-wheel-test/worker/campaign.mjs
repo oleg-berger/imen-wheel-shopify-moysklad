@@ -82,13 +82,29 @@ function inventory(storage) {
   return storage.get(inventoryKey) ?? freshPool();
 }
 
+// A lost commit response may already be reflected in Shopify's stock. Keep the
+// physical allocation intact but promise only the safely drawable prefix of
+// the variant queue. A later inventory read resolves the temporary restriction.
+function drawable(pool,prize) {
+  const n=pool.stock[prize.sector];
+  if (!n || !prize.skus.some(sku=>pool.supply?.[sku]?.uncertainUnits)) return n;
+  const budgets=prize.skus.map(sku=>{
+    const row=pool.supply[sku];
+    return row?.uncertainUnits ? Math.max(0,row.available-row.pending-(pool.safety?.[sku] ?? 0)) : n;
+  });
+  const queue=pool.variants[prize.sector];
+  if (!queue) return Math.min(n,budgets[0]);
+  for (let i=0;i<n;i++) if (budgets[queue[i]]-- <= 0) return i;
+  return n;
+}
+
 // The two sets of prohibited prizes are disjoint, so the two groups together
 // can receive the entire catalog. Check total capacity and each group separately.
 // This stays sufficient even after a sector is disabled or its stock changes.
 function capacity(pool, rule) {
   const units = catalog.reduce((sum, prize) => {
     if (pool.disabled[prize.sector] || rule?.excludes(prize)) return sum;
-    return sum + pool.stock[prize.sector];
+    return sum + drawable(pool,prize);
   }, 0);
   // SI holds also consume the wider IL pool. Legacy holds stay in the stricter group.
   const held = rule?.id === 'israel' ? pool.byRule.chemicals + (pool.byRule.israel ?? 0)
@@ -131,9 +147,12 @@ export function reconcileSupply(storage,supply) {
     const i = p.sector;
     if (!p.skus.length) continue;
     const counts = lines(pool,i).map(row=>{
+      // A commit with a lost response may already be deducted. Cut only proven
+      // shortages, and protect the uncertain units from new draws below.
+      const pending=row.pending-(supply[row.sku]?.uncertainUnits ?? 0);
       // A failed lookup is not evidence of a sale. Never erase an allocation on a partial read.
       if (row.allocated && row.available===null) fail('INVENTORY_INCOMPLETE');
-      const keep = Math.min(row.allocated,Math.max(0,(row.available ?? 0)-row.safety-row.pending));
+      const keep = Math.min(row.allocated,Math.max(0,(row.available ?? 0)-row.safety-pending));
       if (keep < row.allocated) cuts.push({sku:row.sku,removed:row.allocated-keep});
       return keep;
     });
@@ -207,8 +226,9 @@ function weightedPrizes(pool, rule, heldId = rule?.id) {
     const shippingRestricted = rule?.excludes(p) ?? false;
     const disabled = pool.disabled[i];
     const remaining = pool.stock[i];
+    const disputed=remaining && !drawable(pool,p);
     const reason = pool.bonusHeld && i===bonusSector && remaining===1 ? 'reserved' : disabled ? 'disabled' : shippingRestricted ? 'shipping-restricted'
-      : !remaining ? 'sold-out' : protectedGroups.some(group => !group.excludes(p)) ? 'reserved' : null;
+      : !remaining ? 'sold-out' : disputed || protectedGroups.some(group => !group.excludes(p)) ? 'reserved' : null;
     return {
       ...p, limit:pool.limits?.[i] ?? p.limit, skus: [...p.skus], variants: [...p.variants],
       remaining, disabled, shippingRestricted, reason, won: pool.won[i], drawn: pool.drawn[i],
@@ -373,6 +393,8 @@ export function spin(storage, orderId, requestId, now = Date.now(), mode = 'manu
   if (deficit(pool)) fail('INVENTORY_SHORTAGE');
   const prize = selectPrize(current.prizes);
   const variant = pool.variants[prize.sector]?.shift() ?? 0;
+  const supply=pool.supply?.[prize.skus[variant]];
+  if (supply?.uncertainUnits) supply.pending++;
   order.history.push({
     id: requestId, prizeId: prize.id, sector: prize.sector, kind: prize.kind, label: prize.label,
     sku: prize.skus[variant] ?? null, variantLabel: prize.variants[variant] ?? null,

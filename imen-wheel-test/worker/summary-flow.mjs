@@ -41,6 +41,7 @@ export async function routeGiftSummary(runner,order,contact,snapshot,meta) {
     throw e;
   }
   if (!buyer || !paid(buyer) || !buyer.email) return 'skipped';
+  runner.requireActive(order.id);
   if (buyer.email.trim().toLowerCase()!==contact.email.trim().toLowerCase()) throw fault('ORDER_MISMATCH');
   if (!optedIn(buyer) || buyer.customer.id!==order.customer.id) return gmail();
   testRecipient(env,buyer.email);

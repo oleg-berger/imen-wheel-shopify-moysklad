@@ -29,6 +29,8 @@ async function withHold(t) {
     sql.exec("UPDATE work SET payload=? WHERE id=? AND status='skipped'",
       JSON.stringify({manualOnly:id}),'auto/'+id);
   });
+  // A rollout while this old reservation is open must not move it to grouped delivery.
+  f.env.GIFT_BATCH_FROM=new Date(f.time()).toISOString();
   f.restart();
   await f.app.tick();
   assert.deepEqual(f.status(other.id).prizes.map(p=>p.chance),chances);
@@ -58,6 +60,8 @@ test('v4 bonus survives restart and the deadline, one manual draw consumes it ex
   assert.equal(after.remaining,0);
   assert.equal(after.history.length,2);
   assert.deepEqual(after.history[0],original);
+  assert.equal(f.app.jobs.get('giftBatch/'+id),undefined);
+  assert.equal(f.app.jobs.get('telegram/gift-summary-'+id),undefined);
   assert.equal(after.history[1].prizeId,'card-75');
   assert.equal(after.history[1].status,'issued');
   assert.equal(after.prizes[sector].remaining,stock-1);

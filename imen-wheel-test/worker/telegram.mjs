@@ -17,6 +17,23 @@ export function telegramText(env,event,meta) {
       'https://' + env.SHOP_DOMAIN + '/admin/orders/' + id);
   }
   switch (event.type) {
+    case 'longOrder':
+      lines.push('Более 250 строк в Shopify. Сверьте все позиции и подарки в МойСклад GR вручную.');
+      break;
+    case 'giftSummary': {
+      const groups=new Map();
+      for (const gift of event.gifts) {
+        const key=gift.variantId;
+        const row=groups.get(key) ?? {title:[gift.label,gift.variantLabel,gift.sku].filter(Boolean).join(' · '),count:0};
+        row.count++;
+        groups.set(key,row);
+      }
+      lines.push('Выиграно товаров — '+event.gifts.length,'Подтверждено в Shopify — '+event.gifts.length,'',
+        ...Array.from(groups.values(),row=>'• '+row.title+' × '+row.count),
+        '','Проверьте комплектацию в МойСклад GR.');
+      if (lines.join('\n').length>4096) throw fault('TELEGRAM_CONFIG');
+      break;
+    }
     case 'inventoryError':
       lines.push('Не удалось проверить склад Shopify. Проверьте подключение и право read_inventory.');
       break;
@@ -54,5 +71,7 @@ export async function telegram(env,text,markSending) {
     method:'POST',headers:{'Content-Type':'application/json'},redirect:'manual',signal:AbortSignal.timeout(10000),
     body:JSON.stringify({chat_id:env.TELEGRAM_CHAT_ID,text,link_preview_options:{is_disabled:true}}),
   });
-  if (!(await response.json()).ok) throw Object.assign(fault('TELEGRAM_REJECTED'),{rejected:true});
+  const result=await response.json();
+  if (result?.ok===false) throw Object.assign(fault('TELEGRAM_REJECTED'),{rejected:true});
+  if (result?.ok!==true) throw fault('DELIVERY_UNCONFIRMED');
 }

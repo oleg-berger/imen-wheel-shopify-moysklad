@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture,worker} from './fixtures/winter-runtime.mjs';
-import {poolState} from '../worker/campaign.mjs';
+import {poolState,listPrizes} from '../worker/campaign.mjs';
 
-test('T20 ten buyers draw the full fund with duplicate requests and reconciled Shopify receipts',async t=>{
+for(const batch of [false,true]) test('T20 ten buyers draw the full fund with duplicate requests and reconciled Shopify receipts, batch='+batch,async t=>{
   const f = fixture(t);
+  if (batch) {
+    f.env.GIFT_BATCH_FROM=new Date(f.time()).toISOString();
+    for (const p of listPrizes()) for (const sku of p.skus) f.variantIds.set(sku,'gid://shopify/ProductVariant/'+sku);
+  }
   const orders = ['SI','IL','GB','AU','MT','DE','ES','FR','SK','US'].map((country,i)=>f.create((i<2?16:15)*60,country));
   const latency = [];
   let repeats = 0;
@@ -28,6 +32,7 @@ test('T20 ten buyers draw the full fund with duplicate requests and reconciled S
   }));
   const drain = performance.now();
   await f.drain();
+  if (batch) for (let i=0;i<3;i++) { f.advance(2100); await f.drain(); }
   const end = performance.now();
   const jobs = f.app.jobs.report();
   const errors = jobs.filter(j=>j.error);
@@ -48,7 +53,16 @@ test('T20 ten buyers draw the full fund with duplicate requests and reconciled S
   for (const prize of pool.prizes) assert.equal(results.filter(a=>a.sector===prize.sector).length,prize.limit);
   assert.equal(f.mail.length,42);
   assert.equal(f.notices.filter(m=>m.includes('Розыгрыш завершён')).length,1);
-  assert.equal(jobs.filter(j=>j.type==='delivery' && j.status==='done').length,152);
+  assert.equal(jobs.filter(j=>j.type==='delivery' && j.status==='done').length,batch?42:152);
+  if (batch) {
+    for (const {id} of orders) {
+      const n=f.status(id).history.filter(a=>a.kind==='gift').length;
+      const {data}=f.shops.get(id);
+      assert.equal(data.applied.length,Number(n>0));
+      assert.equal(data.lines.length,n+1);
+      assert.equal(f.app.jobs.get('telegram/gift-summary-'+id)?.status,n>=2?'sent':undefined);
+    }
+  }
 });
 
 test('T14 worker queue handles duplicate messages, enqueue failure, and fallback for lost messages',async t=>{

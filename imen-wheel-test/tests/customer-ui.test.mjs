@@ -400,3 +400,23 @@ test('T17 authenticated POSTs use the Worker endpoints and reject demo results',
   fetch.mock.mockImplementation(async () => Response.json({...state(1), mode: 'demo'}));
   await assert.rejects(requestWheel(order, getToken), /Unexpected/);
 });
+
+for (const thankYou of [true,false]) test('P22 waiting gift does not poll or block play on '+(thankYou?'Thank you':'Order status'),async t=>{
+  const batch=(remaining,history)=>({...state(remaining,history),giftDeliveryMode:'batch-v1'});
+  const won={...first,status:'won'};
+  const second={...first,id:'wheel-spin-2'};
+  const {client,last,calls,tick}=session(t,[
+    batch(1,[won]),batch(0,[won,{...second,status:'won'}]),batch(0,[first,second])
+  ],thankYou);
+  await client.refresh();
+  await tick(90000);
+  assert.equal(calls.length,1);
+  assert.equal(awardStatus(last().game.history[0]),'won');
+  assert.equal(canSpin(last().game),true);
+  assert.equal(nextRefresh(batch(1,[won,{...card,status:'won'}]),false,0),2000);
+  await client.spin();
+  await tick(reveal);
+  await tick(2000);
+  assert.deepEqual(calls,[undefined,'wheel-spin-2',undefined]);
+  assert.ok(last().game.history.every(a=>awardStatus(a)==='current'));
+});

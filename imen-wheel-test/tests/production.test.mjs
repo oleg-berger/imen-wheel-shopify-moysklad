@@ -105,3 +105,16 @@ test('Madrid 23:50 payment: one manual spin, Gmail at 30 minutes, two auto award
   assert.equal(sent.length,2);
   assert.equal(f.reminders.size+f.mail.length,0);
 });
+
+test('P18 grouped gifts need explicit valid release times, without inheriting DEV settings',()=>{
+  const giftBatchFrom='2026-12-29T11:00:00+01:00', giftBatchUntil='2026-12-30T18:00:00+01:00';
+  const source={...dev,vars:{...dev.vars,GIFT_BATCH_FROM:giftBatchFrom}};
+  assert.equal(productionConfig(target,source).vars.GIFT_BATCH_FROM,undefined);
+  const {vars}=productionConfig({...target,giftBatchFrom,giftBatchUntil},source);
+  assert.equal(vars.GIFT_BATCH_FROM,giftBatchFrom);
+  assert.equal(vars.GIFT_BATCH_UNTIL,giftBatchUntil);
+  assert.equal(vars.RELEASE_AT,target.releaseAt);
+  for (const changes of [{giftBatchUntil},{giftBatchFrom:'2026-12-29T11:00:00'},
+    {giftBatchFrom,giftBatchUntil:giftBatchFrom},{giftBatchFrom:'2026-12-17T00:00:00Z'}])
+    assert.throws(()=>productionConfig({...target,...changes},source),/gift batch window/);
+});

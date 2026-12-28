@@ -39,6 +39,16 @@ export function productionConfig(target, source) {
   const dates = campaignDates(timezone,vars);
   verify(/^2026-12-(1[89]|2\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\+01:00$/.test(releaseAt) &&
     Date.parse(releaseAt)===dates.start && dates.start<dates.close,'release time');
+  // No date is inherited from DEV. Only an explicit, time-zoned window enables
+  // new grouped orders. Existing payments keep their own mode after it closes.
+  if (target.giftBatchFrom!==undefined || target.giftBatchUntil!==undefined) {
+    const instant=s=>typeof s==='string' && /T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$/.test(s) && Date.parse(s);
+    const from=instant(target.giftBatchFrom);
+    const until=target.giftBatchUntil===undefined ? dates.close : instant(target.giftBatchUntil);
+    verify(from>=dates.start && from<until && until<=dates.close,'gift batch window');
+    vars.GIFT_BATCH_FROM=target.giftBatchFrom;
+    if (target.giftBatchUntil!==undefined) vars.GIFT_BATCH_UNTIL=target.giftBatchUntil;
+  }
   const required = ['SHOPIFY_API_SECRET','MAIL_FROM','GMAIL_CLIENT_ID','GMAIL_CLIENT_SECRET',
     'GMAIL_REFRESH_TOKEN','TELEGRAM_BOT_TOKEN','TELEGRAM_CHAT_ID','ACCESS_TEAM_DOMAIN','ACCESS_AUD','DASHBOARD_ADMIN'];
   if (clientId) vars.SHOPIFY_API_KEY = clientId;
@@ -75,6 +85,15 @@ function prepare(configPath,output) {
   outside(dest);
   const target = JSON.parse(readFileSync(configPath,'utf8'));
   const commit = git('rev-parse','HEAD').toString().trim();
+  const paths = ['worker','shared',extension,'notifications/holiday.json',
+    'wheel-language.mjs','wheel-showcase.mjs','wheel-svg.mjs','wheel-artwork.json','wheel-photos.json',
+    'wheel-gemini.json','wheel-presentation.json','package.json','package-lock.json'];
+  // The script runs from disk, but archive and show read HEAD. Never combine
+  // new release flags with an older Worker or silently omit an untracked module.
+  const inputs = [...paths,'notifications/gifts.toml','notifications/gift-summary.liquid',
+    'notifications/reminder.liquid','shopify.app.toml','scripts/prepare-production.mjs'];
+  verify(!git('status','--porcelain','--untracked-files=all','--',...inputs).length,
+    'sources: uncommitted release inputs would be omitted from HEAD');
   const get = path => git('show',commit+':imen-wheel-test/'+path).toString();
   const source = JSON.parse(get('worker/wrangler.jsonc'));
   const config = productionConfig(target,source);
@@ -87,9 +106,7 @@ function prepare(configPath,output) {
   const checkout = get(extension+'/src/Checkout.jsx');
   const devDates = "'"+source.vars.RELEASE_AT+"', '"+source.vars.DEV_CLOSE+"'";
   verify(checkout.includes(devDates),'checkout preview window');
-  const archive = git('archive',commit,'--','worker','shared',extension,'notifications/holiday.json',
-    'wheel-language.mjs','wheel-showcase.mjs','wheel-svg.mjs','wheel-artwork.json','wheel-photos.json',
-    'wheel-gemini.json','wheel-presentation.json','package.json','package-lock.json');
+  const archive = git('archive',commit,'--',...paths);
   mkdirSync(dest,{mode:0o700});
   execFileSync('tar',['-xf','-','-C',dest],{input:archive});
   const write = (path,value)=>writeFileSync(join(dest,path),value+'\n',{mode:0o600});

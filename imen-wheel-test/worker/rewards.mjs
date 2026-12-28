@@ -13,6 +13,9 @@ const DRAFT = `id originalOrder { id } totalOutstandingSet ${MONEY} totalPriceSe
     ... on OrderStagedChangeAddLineItemDiscount { description ${PERCENTAGE} }
   } }`;
 const ERRORS = 'userErrors { field }';
+const CHANGE = `__typename
+  ... on OrderStagedChangeAddVariant { quantity variant { id } }
+  ... on OrderStagedChangeAddLineItemDiscount { description ${PERCENTAGE} }`;
 
 export const operations = {
   shipments: `query WheelGiftShipments($id:ID!) {
@@ -29,9 +32,9 @@ export const operations = {
     fulfillments(first:1) { id }
     fulfillmentOrders(first:50) { nodes { status requestStatus } pageInfo { hasNextPage } }
     lineItems(first:30,after:$after) { pageInfo { hasNextPage endCursor }
-      nodes { id quantity currentQuantity variant { id }
+      nodes { id quantity currentQuantity variant { id } variantTitle originalUnitPriceSet ${MONEY}
         discountedTotalSet(withCodeDiscounts:true) ${MONEY} discountedUnitPriceAfterAllDiscountsSet ${MONEY}
-        discountAllocations { discountApplication { ... on ManualDiscountApplication { title description ${PERCENTAGE} } } }
+        discountAllocations { allocatedAmountSet ${MONEY} discountApplication { __typename targetType targetSelection allocationMethod ... on ManualDiscountApplication { title description ${PERCENTAGE} } } }
       }
     }
   } }`,
@@ -43,6 +46,29 @@ export const operations = {
     quantity:1, allowDuplicates:true) { calculatedOrder { ${DRAFT} } ${ERRORS} } }`,
   free: `mutation WheelFreeGift($id:ID!, $line:ID!, $marker:String!) { orderEditAddLineItemDiscount(
     id:$id, lineItemId:$line, discount:{percentValue:100,description:$marker}) { calculatedOrder { ${DRAFT} } ${ERRORS} } }`,
+  batchDraft: `query WheelBatchDraft($id:ID!, $lines:String, $changes:String, $readLines:Boolean!, $readChanges:Boolean!) {
+    node(id:$id) { ... on CalculatedOrder {
+      id originalOrder { id } totalOutstandingSet ${MONEY} totalPriceSet ${MONEY}
+      addedLineItems(first:30,after:$lines) @include(if:$readLines) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id quantity variant { id } hasStagedLineItemDiscount discountedUnitPriceSet ${MONEY}
+          stagedChanges { ${CHANGE} } }
+      }
+      stagedChanges(first:60,after:$changes) @include(if:$readChanges) {
+        pageInfo { hasNextPage endCursor } nodes { ${CHANGE} }
+      }
+    } }
+  }`,
+  batchAdd: `mutation WheelBatchAdd($id:ID!, $variantId:ID!, $location:ID) {
+    orderEditAddVariant(id:$id,variantId:$variantId,locationId:$location,quantity:1,allowDuplicates:true) {
+      calculatedOrder { id } calculatedLineItem { id quantity variant { id } } ${ERRORS}
+    }
+  }`,
+  batchFree: `mutation WheelBatchFree($id:ID!, $line:ID!, $marker:String!) {
+    orderEditAddLineItemDiscount(id:$id,lineItemId:$line,discount:{percentValue:100,description:$marker}) {
+      calculatedOrder { id } ${ERRORS}
+    }
+  }`,
   commit: `mutation WheelCommit($id:ID!, $marker:String!) { orderEditCommit(id:$id, staffNote:$marker,
     notifyCustomer:false) { order { id } ${ERRORS} } }`,
   existingCode: `query WheelExistingCode($id:ID!, $key:String!, $code:String!) { ${SHOP}
@@ -68,6 +94,10 @@ export const operations = {
   usage: `query WheelDiscountUsage($query:String!) { orders(first:1,query:$query) { nodes { discountCodes } } }`,
 };
 
+// Shared by the legacy single-item edit and the grouped edit implementation.
+export {verify, request, mutate, checkOrigin, validateAward, digest, price, zero, fullDiscount,
+  beforeFulfillment, variantFor};
+
 function verify(condition, code = 'RECONCILE_REQUIRED') {
   if (!condition) throw fault(code);
 }
@@ -79,7 +109,7 @@ async function request(admin, operation, variables) {
     data = await admin(operations[operation], variables);
   } catch (error) {
     if (error?.status === 429) throw fault('THROTTLED');
-    if (['SHOPIFY_ACCESS', 'SHOPIFY_AUTH', 'THROTTLED'].includes(error?.code)) throw fault(error.code);
+    if (['SHOPIFY_ACCESS', 'SHOPIFY_AUTH', 'THROTTLED', 'CANCELLATION_PENDING'].includes(error?.code)) throw fault(error.code);
     throw fault('SHOPIFY_UNAVAILABLE');
   }
   verify(data && !data.errors?.length, 'SHOPIFY_RESPONSE');
@@ -193,7 +223,7 @@ export async function verifyGiftReturn({admin,env,order,award}) {
       const tags = line.discountAllocations.map(a=>a.discountApplication)
         .filter(a=>a?.title===marker || a?.description===marker);
       if (!tags.length) continue;
-      confirmed(!gift && tags.length===1 && fullDiscount(tags[0].value) &&
+      confirmed(!gift && (!award.lineId || award.lineId===line.id) && tags.length===1 && fullDiscount(tags[0].value) &&
         line.variant?.id===variantId && line.quantity===1 &&
         zero(line.discountedTotalSet) && zero(line.discountedUnitPriceAfterAllDiscountsSet));
       gift = line;

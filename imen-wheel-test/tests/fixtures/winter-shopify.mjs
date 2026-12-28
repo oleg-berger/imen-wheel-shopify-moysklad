@@ -12,10 +12,10 @@ const money = (eur, pln) => ({
 const total = () => money('120.00', '511.02');
 const zero = () => money('0.00', '0.00');
 const line = (id, marker) => ({
-  id, quantity:1, currentQuantity:1, variant:{ id:variantId },
+  id, quantity:1, currentQuantity:1, originalUnitPriceSet:total(), variant:{ id:variantId },
   discountedUnitPriceAfterAllDiscountsSet:marker ? zero() : total(),
   discountedTotalSet:marker ? zero() : total(),
-  discountAllocations:marker ? [{ discountApplication:{ title:marker, description:null, value:{ percentage:-100 } } }] : [],
+  discountAllocations:marker ? [{ allocatedAmountSet:total(), discountApplication:{ title:marker, description:null, value:{ percentage:-100 } } }] : [],
 });
 const variants = () => [
   { id:'retired', sku:gift.sku, product:{ status:'DRAFT' } },
@@ -53,7 +53,7 @@ function shopify(orderId = "gid://shopify/Order/10") {
   };
   const data = {
     shop, order, lines:[line('paid')], variants:variants(), pageSize:30, calls:[], mutations:[],
-    drafts:new Map(), discounts:new Map(), notes:new Map(), used:[],
+    drafts:new Map(), applied:[], discounts:new Map(), notes:new Map(), used:[],
   };
   function response(key, vars) {
     if (key === 'shipments') return {order};
@@ -79,6 +79,17 @@ function shopify(orderId = "gid://shopify/Order/10") {
       return { node:edit?.committed ? null : edit ?? null };
     }
 
+    if (key==='batchDraft') {
+      const edit=data.drafts.get(vars.id);
+      if (!edit || edit.committed) return {node:null};
+      const page=(nodes,cursor)=>{
+        const start=Number(cursor||0), end=start+(data.draftPageSize||30);
+        return {nodes:nodes.slice(start,end),pageInfo:{hasNextPage:end<nodes.length,endCursor:String(end)}};
+      };
+      return {node:{...edit,
+        addedLineItems:page(edit.addedLineItems.nodes,vars.lines),
+        stagedChanges:page(edit.stagedChanges.nodes,vars.changes)}};
+    }
     data.mutations.push(key);
     if (key === 'issue') {
       const discount = data.input = structuredClone(vars.discount);
@@ -108,26 +119,33 @@ function shopify(orderId = "gid://shopify/Order/10") {
       return payload('orderEditBegin', { calculatedOrder:edit });
     }
     const draft = data.drafts.get(vars.id);
-    if (key === 'add') {
+    if (key === 'add' || key==='batchAdd') {
       const added = { quantity:1, variant:{ id:vars.variantId } };
       draft.addedLineItems.nodes.push({
-        ...added, id:'new-' + draft.id, hasStagedLineItemDiscount:false, discountedUnitPriceSet:total(),
+        ...added, id:'new-' + draft.id+'-'+draft.addedLineItems.nodes.length, stagedChanges:[], hasStagedLineItemDiscount:false, discountedUnitPriceSet:total(),
       });
       draft.stagedChanges.nodes.push({ __typename:'OrderStagedChangeAddVariant', ...added });
-      return payload('orderEditAddVariant', { calculatedOrder:draft });
+      return payload('orderEditAddVariant', { calculatedOrder:draft, calculatedLineItem:draft.addedLineItems.nodes.at(-1) });
     }
-    if (key === 'free') {
+    if (key === 'free' || key==='batchFree') {
       const added = draft.addedLineItems.nodes.find(l => l.id === vars.line);
       added.hasStagedLineItemDiscount = true;
       added.discountedUnitPriceSet = zero();
       draft.stagedChanges.nodes.push({
         __typename:'OrderStagedChangeAddLineItemDiscount', description:vars.marker, value:{ percentage:100 },
       });
+      added.stagedChanges.push(draft.stagedChanges.nodes.at(-1));
       return payload('orderEditAddLineItemDiscount', { calculatedOrder:draft });
     }
     if (key === 'commit') {
+      if (draft.committed) throw Error('Closed session');
       draft.committed = true;
-      data.lines.push(line('gift-' + draft.id, draft.stagedChanges.nodes[1].description));
+      data.applied.push(draft.id);
+      for (const [i,added] of draft.addedLineItems.nodes.entries()) {
+        const item=line('gift-'+draft.id+(i?'-'+i:''),added.stagedChanges[0]?.description);
+        item.variant={...added.variant};
+        data.lines.push(item);
+      }
       return payload('orderEditCommit', { order:{ id:orderId } });
     }
     throw Error('Unexpected operation');
@@ -135,6 +153,7 @@ function shopify(orderId = "gid://shopify/Order/10") {
   async function admin(operation, vars) {
     const key = Object.keys(operations).find(k => operations[k] === operation);
     data.calls.push(key);
+    data.before?.(key,vars);
     const result = structuredClone(response(key, vars));
     data.after?.(key, result);
     if (key === data.lose) {

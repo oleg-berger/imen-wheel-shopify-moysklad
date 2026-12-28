@@ -96,7 +96,7 @@ function snapshot({pool,groups,start,close,timezone,orders,jobs}) {
     pool:{...only(pool,'inventoryError','shortage','stockRevision','oddsRevision','free','reserved','paused','closed'),prizes:prizes(pool.prizes)},
     groups:{DE:prizes(groups.DE),SI:prizes(groups.SI),IL:prizes(groups.IL),GB:prizes(groups.GB)},
     orders:orders.map(order => ({
-      ...only(order,'orderId','name','country','currency','amount','cents','currentCents','entitled','paidAt','dueAt','manualOnly',
+      ...only(order,'orderId','name','country','currency','amount','cents','currentCents','entitled','paidAt','dueAt','manualOnly','giftDeliveryMode',
         'remindAt','reminder','remaining','allocated','cancelled','conflict','simulated'),
       history:order.history.map(award => ({
         ...only(award,'id','label','kind','amount','sku','status','mode','createdAt','expiresAt','variantLabel','released'),
@@ -117,7 +117,10 @@ function validChange(action) {
   switch (type) {
     case 'pause': case 'resume': case 'reset':
       return fields();
-    case 'confirmCancellation': case 'checkGift': case 'retry':
+    case 'checkGift':
+      return fields('jobId','awardId') && typeof jobId==='string' && !!jobId && jobId.length<=512 &&
+        (action.awardId===undefined || /^wheel-spin-[1-9]\d{0,15}$/.test(action.awardId));
+    case 'confirmCancellation': case 'retry':
       return fields('jobId') && typeof jobId === 'string' && !!jobId && jobId.length <= 512;
     case 'refill':
       return fields('sector','revision','items') && Number.isSafeInteger(action.revision) &&
@@ -187,6 +190,7 @@ export function dashboardRpc({kv,env,identity,action,view,mutate,authorizeOnly=f
     change = {before,after:action.enabled};
     kv.put(prefix + 'disabled',action.enabled ? disabled.filter(v => v !== email) : [...disabled,email]);
   } else {
+    if (type==='checkGift' && action.awardId) entry.awardId=action.awardId;
     if (type === 'checkGift' || type === 'confirmCancellation') entry.jobId = action.jobId;
     if (type === 'retry') {
       const job = view().jobs.find(job => job.id === action.jobId);

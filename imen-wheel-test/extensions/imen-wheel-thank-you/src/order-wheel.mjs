@@ -84,7 +84,9 @@ export function nextRefresh(game, pending, checks, now = Date.now()) {
       if (game.automatic || game.automaticAt <= now) delays.push(retry);
       else delays.push(game.automaticAt ? game.automaticAt - now + 1_000 : 60_000);
     }
-    if (game.history.some(a => a.status === 'won' || a.status === 'adding')) delays.push(retry);
+    const waiting = game.giftDeliveryMode === 'batch-v1' && game.remaining > 0;
+    if (game.history.some(a => a.status === 'adding' ||
+      (a.status === 'won' && !(waiting && a.kind === 'gift')))) delays.push(retry);
   }
   for (const award of game.history) {
     if (awardStatus(award, now) === 'issued') delays.push(award.expiresAt - now);

@@ -17,13 +17,20 @@ Object.assign(data.order,{
 });
 const secret = 'local-test-key';
 const shop = data.shop.myshopifyDomain;
+const notices=[];
+const actor='local@example.test';
 const mf = new Miniflare(convertV4MiniflareOptions({
   modules:true,script:readFileSync(process.argv[2],'utf8'),compatibilityDate:'2026-11-19',
   durableObjects:{WHEEL:{className:'WheelCampaign',useSQLite:true}},
   queueProducers:{TASKS:'test-jobs'},queueConsumers:{'test-jobs':{maxBatchSize:1,maxBatchTimeout:1}},
-  bindings:{...args.env,SHOPIFY_API_SECRET:secret,SHOPIFY_API_KEY:'abc',SHOPIFY_ADMIN_TOKEN:'test',
+  bindings:{...args.env,DASHBOARD_ADMIN:actor,GIFT_BATCH_FROM:new Date(now-300000).toISOString(),
+    TELEGRAM_BOT_TOKEN:'fake',TELEGRAM_CHAT_ID:'-1',SHOPIFY_API_SECRET:secret,SHOPIFY_API_KEY:'abc',SHOPIFY_ADMIN_TOKEN:'test',
     DEV_START:'2026-01-01T00:00:00Z',DEV_CLOSE:'2027-12-31T00:00:00Z',RELEASE_AT:'2026-01-01T00:00:00Z'},
   outboundService:async request=>{
+    if(request.url==='https://api.telegram.org/botfake/sendMessage') {
+      notices.push((await request.json()).text);
+      return Response.json({ok:true});
+    }
     assert.equal(new URL(request.url).host,shop);
     const {query,variables} = await request.json();
     if (/query Wheel(Order|Contact|ReminderContact)\(/.test(query)) return Response.json({data:{order:data.order,shop:data.shop}});
@@ -37,6 +44,15 @@ const payload = encoded({alg:'HS256'}) + '.' + encoded({dest:shop,aud:'abc',exp:
 const headers = {Authorization:'Bearer '+payload+'.'+hmac(payload,'base64url')};
 const base = 'https://worker.test';
 try {
+  // Only the local test object is addressed. Leave Shine as the sole enabled
+  // sector so this exercises repeated units without changing the compiled code.
+  const namespace=await mf.getDurableObjectNamespace('WHEEL');
+  const campaign=namespace.get(namespace.idFromName('dev:'+shop+':winter-2026-v4'));
+  for(let sector=0;sector<16;sector++) {
+    if (sector===5) continue;
+    const change=await campaign.dashboard(actor,{type:'stock',sector,disabled:true,reason:'smoke test'});
+    assert.equal(change.ok,true);
+  }
   const body = JSON.stringify({admin_graphql_api_id:id,test:true});
   const hook = await mf.dispatchFetch(base+'/webhooks/orders-paid',{method:'POST',body,headers:{
     'X-Shopify-Topic':'orders/paid','X-Shopify-Shop-Domain':shop,'X-Shopify-Event-Id':'event1',
@@ -49,13 +65,16 @@ try {
     const r = await mf.dispatchFetch(base+'/api/wheel-state',{method:'POST',headers,body:JSON.stringify({orderId:id,checkoutToken:'fixture'})});
     assert.equal(r.status,200);
     status = await r.json();
-    if (status.history?.length===3 && status.history.every(a=>['current','issued'].includes(a.status))) break;
+    if (status.history?.length===3 && status.history.every(a=>a.status==='current') && notices.some(n=>n.includes('× 3'))) break;
   }
   assert.equal(status.remaining,0);
   assert.equal(status.history.length,3);
   assert.ok(status.history.every(a=>a.mode==='auto' && ['current','issued'].includes(a.status)),JSON.stringify(status.history.map(a=>a.status)));
-  assert.equal(data.lines.length-1 + data.discounts.size,3);
+  assert.equal(data.lines.length-1,3);
+  assert.equal(data.applied.length,1);
+  assert.equal(data.calls.filter(k=>k==='commit').length,1);
+  assert.equal(notices.filter(n=>n.includes('6961136578143 × 3')).length,1);
   const api = await mf.dispatchFetch(base+'/dashboard/api');
   assert.ok([401,403].includes(api.status));
-  console.log('workerd verified: signed payment, SQLite, alarm, Queue, 3 automatic awards, dashboard denial');
+  console.log('workerd verified: signed payment, SQLite, alarm, Queue, 3 automatic gifts, one commit, one mock Telegram summary, dashboard denial');
 } finally {await mf.dispose();}

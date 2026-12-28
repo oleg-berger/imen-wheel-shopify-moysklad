@@ -41,7 +41,7 @@ function sqlite(t) {
 export const start = Date.parse('2026-12-22T13:05:00Z');
 export function fixture(t,{production=false,now=start}={}) {
   const storage = sqlite(t);
-  const shops = new Map(), mail = [], notices = [], reminders = new Map(), fields = new Map();
+  const variantIds=new Map(), shops = new Map(), mail = [], notices = [], reminders = new Map(), fields = new Map();
   const env = {
     ENVIRONMENT:production?'production':'dev',SHOP_DOMAIN:'test-shop.myshopify.com',
     DEV_START:'2026-12-01T00:00:00Z',DEV_CLOSE:'2026-12-31T24:00:00Z',RELEASE_AT:'2026-12-01T00:00:00Z',
@@ -85,9 +85,9 @@ export function fixture(t,{production=false,now=start}={}) {
       }
       if (query === operations.variants) {
         const sku = variables.query.match(/sku:"(\d+)"/)[1];
-        return {productVariants:{nodes:[{sku,id:'gid://shopify/ProductVariant/100',product:{status:'ACTIVE'}}],pageInfo:{hasNextPage:false}}};
+        return {productVariants:{nodes:[{sku,id:variantIds.get(sku) ?? 'gid://shopify/ProductVariant/100',product:{status:'ACTIVE'}}],pageInfo:{hasNextPage:false}}};
       }
-      const id = variables.win?.ownerId || edits.get(variables.id) || codes.get(variables.id) ||
+      const id = variables.win?.ownerId || edits.get(variables.id) || [...shops].find(([,r])=>r.data.drafts.has(variables.id))?.[0] || codes.get(variables.id) ||
         codes.get(variables.discount?.code) || variables.id;
       const record = shops.get(id) ?? (shops.size === 1 && [...shops.values()][0]);
       assert.ok(record,'fixture does not recognize operation '+query.slice(0,32));
@@ -125,6 +125,6 @@ export function fixture(t,{production=false,now=start}={}) {
     assert.fail('Unbounded queue');
   }
   const play = (order,n)=>app.play({orderId:order.id,checkoutToken:order.checkoutToken,requestId:'wheel-spin-'+n},null,n?'spin':'state');
-  return {get app(){return app;},env,shops,storage,create,restart,event,drain,mail,notices,reminders,fields,play,
+  return {get app(){return app;},env,shops,variantIds,storage,create,restart,event,drain,mail,notices,reminders,fields,play,
     time:()=>now,advance:ms=>{ now += ms; },status:id=>app.engine.read(id)};
 }
