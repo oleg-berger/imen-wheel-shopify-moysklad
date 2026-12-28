@@ -1,0 +1,55 @@
+{%- doc -%}
+  Render inside the cart footer's .js-contents so quantity changes update the estimate.
+  Campaign dates are midnight in Madrid, 18 Dec 2026 through 1 Jan 2027 (exclusive).
+  Only the paid-order handler can reserve spins.
+{%- enddoc -%}
+{%- assign imen_now = 'now' | date: '%s' | plus: 0 -%}
+{%- if cart.item_count > 0 and cart.currency.iso_code == 'EUR' and imen_now >= 1797548400 and imen_now < 1798758000 -%}
+  {%- assign spins = cart.total_price | divided_by: 6000 -%}
+  {%- assign remainder = cart.total_price | modulo: 6000 -%}
+  {%- assign gap = 6000 | minus: remainder | money_with_currency -%}
+  {%- assign lang = request.locale.iso_code | downcase | split: '-' | first -%}
+  {%- assign direction = 'ltr' -%}
+  {%- case lang -%}
+    {%- when 'ru' -%}
+      {%- assign estimate = 'Возможные попытки' -%}
+      {%- assign next_spin = 'До следующей попытки' -%}
+      {%- assign first_spin = 'До первой попытки' -%}
+      {%- assign note = 'После оплаты останьтесь на странице заказа, чтобы сыграть. Количество попыток зависит от суммы после скидок и наличия призов.' -%}
+    {%- when 'es' -%}
+      {%- assign estimate = 'Giros posibles' -%}
+      {%- assign next_spin = 'Para el siguiente giro faltan' -%}
+      {%- assign first_spin = 'Para el primer giro faltan' -%}
+      {%- assign note = 'Tras pagar, quédate en la página del pedido para jugar. Los giros dependen del importe tras los descuentos y de los premios disponibles.' -%}
+    {%- when 'de' -%}
+      {%- assign estimate = 'Mögliche Drehungen' -%}
+      {%- assign next_spin = 'Bis zur nächsten Drehung fehlen' -%}
+      {%- assign first_spin = 'Bis zur ersten Drehung fehlen' -%}
+      {%- assign note = 'Bleib nach der Zahlung auf der Bestellseite, um zu spielen. Die Anzahl der Drehungen hängt vom Warenwert nach Rabatten und den verfügbaren Preisen ab.' -%}
+    {%- when 'fr' -%}
+      {%- assign estimate = 'Tours possibles' -%}
+      {%- assign next_spin = 'Pour le prochain tour, il manque' -%}
+      {%- assign first_spin = 'Pour le premier tour, il manque' -%}
+      {%- assign note = 'Après le paiement, restez sur la page de commande pour jouer. Le nombre de tours dépend du montant après remises et des lots disponibles.' -%}
+    {%- when 'he' -%}
+      {%- assign direction = 'rtl' -%}
+      {%- assign estimate = 'מספר סיבובים אפשרי' -%}
+      {%- assign next_spin = 'לסיבוב הבא חסרים' -%}
+      {%- assign first_spin = 'לסיבוב הראשון חסרים' -%}
+      {%- assign note = 'כדי לשחק, יש להישאר בעמוד ההזמנה אחרי התשלום. מספר הסיבובים תלוי בסכום לאחר ההנחות ובמלאי הפרסים.' -%}
+    {%- else -%}
+      {%- assign lang = 'en' -%}
+      {%- assign estimate = 'Estimated spins' -%}
+      {%- assign next_spin = 'To your next spin' -%}
+      {%- assign first_spin = 'To your first spin' -%}
+      {%- assign note = 'Stay on the order page after payment to play. Spins depend on the discounted subtotal and prize availability.' -%}
+  {%- endcase -%}
+  <div role="status" lang="{{ lang }}" dir="{{ direction }}" style="margin-block:16px;padding:16px;border-radius:14px;background:#e9f5ee;color:#101e1c;text-align:start;line-height:1.45">
+    <strong dir="ltr" style="color:#126345">IMÉN Christmas</strong>
+    {% if spins > 0 %}
+      <div>{{ estimate }} · <strong>{{ spins }}</strong></div>
+    {% endif %}
+    <div>{% if spins > 0 %}{{ next_spin }}{% else %}{{ first_spin }}{% endif %} · <strong dir="ltr">{{ gap }}</strong></div>
+    {% if spins > 0 %}<div style="margin-top:6px;font-size:0.9em">{{ note }}</div>{% endif %}
+  </div>
+{%- endif -%}

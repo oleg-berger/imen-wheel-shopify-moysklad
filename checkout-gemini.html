@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>Checkout — Imen Nails · Demo</title>
+  <link rel="stylesheet" href="assets/checkout-gemini/checkout.css">
+  <script defer src="assets/checkout-gemini/checkout.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap between">
+      <h1>Imen Nails</h1>
+      <span class="demo">Demo · No charges</span>
+      <button id="cart" aria-label="View cart" class="accent">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 6.5h14l1.6 11A4 4 0 0 1 16.5 22h-9a4 4 0 0 1-4.1-4.5z"/>
+          <path d="M8.5 9V5.5a3.5 3.5 0 0 1 7 0V9m-7 1a3.8 3.8 0 0 0 7 0"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+  <div class="wrap checkout">
+    <aside aria-label="Order summary">
+      <button class="mobile between" id="summary-toggle" aria-expanded="false" aria-controls="summary">
+        <span class="accent">Order summary <i class="arrow"></i></span><strong>₸9,700.00</strong>
+      </button>
+      <div id="summary" tabindex="-1">
+        <div class="product">
+          <div class="photo"><img src="assets/checkout-gemini/buffing-pads.avif" alt=""><span aria-label="Quantity 1">1</span></div>
+          <span>BUFFING PADS FOR MANICURE 180 grit 25 pcs</span>
+          <span>₸5,100.00</span>
+        </div>
+        <div class="field discount">
+          <label><input type="text" placeholder=" " autocomplete="off" maxlength="48"><span>Discount code or gift card</span></label>
+          <button class="outline" disabled>Apply</button>
+        </div>
+        <p class="discount-note" role="status" hidden>Discounts are unavailable in this demo.</p>
+        <div class="between"><span>Subtotal</span><span>₸5,100.00</span></div>
+        <div class="between shipping"><span>Shipping <button class="help" aria-label="More information about shipping" data-info="Courier delivery with tracking is included in the total.">?</button></span><span>₸4,600.00</span></div>
+        <div class="between total"><strong>Total</strong><span><small>KZT</small><strong>₸9,700.00</strong></span></div>
+      </div>
+    </aside>
+    <main>
+      <section aria-label="Express checkout">
+        <h2 class="express-title">Express checkout</h2>
+        <div class="wallets">
+          <button class="shop"><img width="84" src="assets/checkout-gemini/shop-pay.svg" alt="Shop Pay"></button>
+          <button class="paypal" aria-label="PayPal">Pay<span>Pal</span></button>
+          <button class="apple"><img width="73" src="assets/checkout-gemini/apple-pay.svg" alt="Apple Pay"></button>
+          <button class="google" aria-label="Google Pay">
+            <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285f4" d="M22.6 12.2c0-.8-.1-1.5-.2-2.2H12v4.3h6c-.3 1.4-1.1 2.6-2.3 3.4v2.8h3.6c2.1-2 3.3-4.8 3.3-8.3"/>
+              <path fill="#34a853" d="M12 23c3 0 5.5-1 7.3-2.5l-3.6-2.8a6.6 6.6 0 0 1-10-3.6H2v2.8A11.2 11.2 0 0 0 12 23"/>
+              <path fill="#fbbc05" d="M5.7 14.1a7 7 0 0 1 0-4.2V7.1H2a11 11 0 0 0 0 9.8z"/>
+              <path fill="#ea4335" d="M12 5.4c1.7 0 3.1.6 4.3 1.7L19.5 4A11 11 0 0 0 2 7.1l3.7 2.8A6.7 6.7 0 0 1 12 5.4"/>
+            </svg>Pay
+          </button>
+        </div>
+        <div class="divider">OR</div>
+      </section>
+
+      <section>
+        <div class="between contact">
+          <h2>Contact</h2>
+          <button class="link" data-info="This local demo uses a sample guest. No account is needed.">Sign in</button>
+        </div>
+        <div class="field">
+          <button data-sample="guest@example.com">Email</button>
+          <button class="help" aria-label="More information about contact details" data-info="Select any address field to preview sample details. No personal data is needed.">?</button>
+        </div>
+        <label class="check"><input type="checkbox" checked>Email me with news and offers</label>
+      </section>
+
+      <section class="section">
+        <h2>Delivery</h2>
+        <div class="stack">
+          <button class="field country" data-info="This demo shows delivery to Kazakhstan in KZT.">
+            <span><small>Country/Region</small>Kazakhstan</span><i class="arrow"></i>
+          </button>
+          <div class="pair">
+            <button class="field" data-sample="Alex">First name</button>
+            <button class="field" data-sample="Demo">Last name</button>
+          </div>
+          <button class="field" data-sample="IMÉN Demo">Company (optional)</button>
+          <button class="field" data-sample="1 Example Street">Address</button>
+          <button class="field" data-sample="Apt 2">Apartment, suite, etc. (optional)</button>
+          <div class="pair">
+            <button class="field" data-sample="Almaty">City</button>
+            <button class="field" data-sample="050000">Postal code (optional)</button>
+          </div>
+          <div class="field">
+            <button data-sample="+7 ••• ••• •• ••">Phone</button>
+            <button class="help" aria-label="More information about phone" data-info="No phone number is required for the demo.">?</button>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox">Text me with news and offers</label>
+        <h2 class="shipping-title">Shipping method</h2>
+        <div class="courier"><b>Courier</b><b>₸4,600.00</b><span>Tracking number provided</span></div>
+      </section>
+
+      <section class="section">
+        <h2>Payment</h2>
+        <p class="security">All transactions are secure and encrypted.</p>
+        <div class="choices" role="group" aria-label="Payment method">
+          <button aria-pressed="true"><img src="assets/checkout-gemini/card.svg" alt="">Credit card</button>
+          <button aria-pressed="false"><img src="assets/checkout-gemini/apple-pay.svg" alt="">Apple Pay</button>
+          <button aria-pressed="false"><img src="assets/checkout-gemini/paypal.svg" alt="">PayPal</button>
+          <button aria-pressed="false"><img src="assets/checkout-gemini/alipay.svg" alt="">Alipay</button>
+        </div>
+        <div class="stack" id="card-preview" role="group" aria-label="Card preview only">
+          <button class="field" data-card>Card number
+            <span class="logos">
+              <img src="assets/checkout-gemini/visa.svg" alt="Visa">
+              <img src="assets/checkout-gemini/maestro.svg" alt="Maestro">
+              <img src="assets/checkout-gemini/mastercard.svg" alt="Mastercard">
+              <small title="American Express and UnionPay">+2</small>
+            </span>
+          </button>
+          <div class="pair">
+            <button class="field" data-card>Expiration date (MM / YY)</button>
+            <button class="field" data-card>Security code <span class="help">?</span></button>
+          </div>
+          <button class="field" data-card>Name on card</button>
+        </div>
+        <p class="outline" id="wallet-preview" hidden></p>
+        <label class="check billing"><input type="checkbox" checked>Use shipping address as billing address</label>
+        <p class="muted" id="billing-note" hidden>Billing details are skipped in this demo.</p>
+      </section>
+
+      <section class="finish" aria-label="Finalize order">
+        <div class="mobile">
+          <button id="add-discount" class="outline">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+              <path d="M2 8 8 2h5a1 1 0 0 1 1 1v5l-6 6a2 2 0 0 1-3 0l-3-3a2 2 0 0 1 0-3Z"/><circle cx="11" cy="5" r=".8"/>
+            </svg>Add discount
+          </button>
+          <button id="bottom-total" class="between" aria-controls="summary">
+            <img width="42" height="42" src="assets/checkout-gemini/buffing-pads.avif" alt="">
+            <span><strong>Total</strong><span class="muted">1 item</span></span>
+            <span><small>KZT</small> <strong>₸9,700.00</strong> <i class="arrow"></i></span>
+          </button>
+        </div>
+        <div class="between remember">
+          <div>Save my information for a faster checkout
+            <p>By paying, you agree to create a Shop account subject to Shop’s <button class="link">Terms</button> and <button class="link">Privacy Policy</button>.</p>
+          </div>
+          <button class="outline accent" id="skip">Not now</button>
+        </div>
+        <a class="pay" href="thank-you-wheel-gemini.html#checkout-demo">Pay now</a>
+        <p class="notice">Demo only · No payment, order or account will be created.</p>
+      </section>
+      <footer><button class="link">Terms and policies</button></footer>
+    </main>
+  </div>
+  <dialog aria-labelledby="dialog-heading">
+    <h2 id="dialog-heading">Demo checkout</h2>
+    <p></p>
+    <button class="outline accent">Close</button>
+  </dialog>
+</body>
+</html>

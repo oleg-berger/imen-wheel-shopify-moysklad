@@ -1,0 +1,41 @@
+{%- comment -%}
+  Insert inside the confirmation email content cell, before the standard order actions.
+  Set imen_lang to the notification translation being edited (en, ru, es, de, fr, he).
+  Madrid time, from 18 Dec 2026 until 1 Jan 2027 exclusive. No reservation implied.
+{%- endcomment -%}
+{%- assign imen_lang = 'en' -%}
+{%- assign imen_created = created_at | date: '%s' | plus: 0 -%}
+{%- assign imen_now = 'now' | date: '%s' | plus: 0 -%}
+{%- assign imen_age = imen_now | minus: imen_created -%}
+{%- assign imen_total = subtotal_price | money_with_currency -%}
+{%- if financial_status == 'paid' and cancelled != true and order_status_url and order_status_url != blank and subtotal_price >= 6000 and imen_total contains 'EUR' and imen_created >= 1797548400 and imen_age >= 0 and imen_age < 10800 and imen_now < 1798758000 -%}
+  {%- assign imen_dir = 'ltr' -%}
+  {%- case imen_lang -%}
+    {%- when 'ru' -%}
+      {%- assign imen_text = 'За каждые 60 € товаров после скидок можно получить одну попытку, пока есть призы. Откройте заказ в течение трёх часов после оплаты, чтобы сыграть.' -%}
+      {%- assign imen_cta = 'Проверить попытки' -%}
+    {%- when 'es' -%}
+      {%- assign imen_text = 'Por cada 60 € en productos tras los descuentos puedes conseguir un giro mientras queden premios. Abre tu pedido en las tres horas siguientes al pago para jugar.' -%}
+      {%- assign imen_cta = 'Consultar mis giros' -%}
+    {%- when 'de' -%}
+      {%- assign imen_text = 'Pro 60 € Warenwert nach Abzug der Rabatte ist eine Drehung möglich, solange der Preisvorrat reicht. Öffne deine Bestellung innerhalb von drei Stunden nach der Zahlung, um zu spielen.' -%}
+      {%- assign imen_cta = 'Drehungen prüfen' -%}
+    {%- when 'fr' -%}
+      {%- assign imen_text = 'Chaque tranche de 60 € de produits après remises peut donner droit à un tour, dans la limite des lots disponibles. Ouvrez votre commande dans les trois heures suivant le paiement pour jouer.' -%}
+      {%- assign imen_cta = 'Voir mes tours disponibles' -%}
+    {%- when 'he' -%}
+      {%- assign imen_dir = 'rtl' -%}
+      {%- assign imen_text = 'על כל 60 אירו של מוצרים לאחר הנחות אפשר לקבל סיבוב אחד, כל עוד יש פרסים. כדי לשחק, יש לפתוח את ההזמנה בתוך שלוש שעות מהתשלום.' -%}
+      {%- assign imen_cta = 'בדיקת הסיבובים שלי' -%}
+    {%- else -%}
+      {%- assign imen_text = 'You can get one spin for every €60 of products after discounts, while prizes last. Open your order within three hours of payment to play.' -%}
+      {%- assign imen_cta = 'Check my spins' -%}
+  {%- endcase -%}
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" lang="{{ imen_lang }}" dir="{{ imen_dir }}" style="margin:18px 0">
+    <tr><td bgcolor="#e9f5ee" align="center" style="padding:22px;border-radius:16px;font-family:Arial,sans-serif">
+      <strong dir="ltr" style="font-size:19px;color:#126345">IMÉN Christmas</strong>
+      <p style="font-size:15px;line-height:22px;margin:10px 0 16px;color:#101e1c">{{ imen_text }}</p>
+      <a href="{{ order_status_url | escape }}" style="display:inline-block;padding:13px 22px;border-radius:24px;background:#126345;color:#ffffff;font-size:15px;font-weight:bold;text-decoration:none">{{ imen_cta }}</a>
+    </td></tr>
+  </table>
+{%- endif -%}

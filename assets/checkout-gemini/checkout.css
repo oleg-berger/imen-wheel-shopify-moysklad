@@ -1,0 +1,159 @@
+:root {
+  color-scheme: dark;
+  --green: #43b280;
+  --line: #454545;
+  --muted: rgb(255 255 255 / 66%);
+  --gap: 10px;
+}
+* { box-sizing: border-box }
+[hidden], .mobile { display: none !important }
+body {
+  margin: 0;
+  background: #181818;
+  color: #fff;
+  font: 14px/1.35 -apple-system, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+h1, h2, p { margin: 0 }
+h1, h2 { font-size: 20px; line-height: 24px }
+h1, h2, b, strong { font-weight: 600 }
+strong { font-size: 18px; line-height: 1.2 }
+small { font-size: 12px; color: var(--muted) }
+button, input, a { background: none; font: inherit; color: inherit; border: 0; padding: 0; margin: 0 }
+button, a { cursor: pointer }
+button:disabled { cursor: default; opacity: .5 }
+button:not(:disabled):hover, a:hover { filter: brightness(1.13) }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 3px }
+img, svg { display: block }
+.wrap { width: min(980px, 100% - 80px); margin: auto }
+.between { display: flex; align-items: center; justify-content: space-between }
+.link { color: var(--green); text-decoration: underline; text-underline-offset: 1px }
+.outline { border: 1px solid var(--line); border-radius: 12px; padding: 9px 14px; font-weight: 600 }
+.accent { color: var(--green) }
+.muted, .security, .divider, .express-title, .demo, .notice, .discount-note { color: var(--muted) }
+header { border-bottom: 1px solid var(--line) }
+header .wrap { height: 64px }
+.demo { font-size: 12px; margin-left: auto; margin-right: 18px }
+.checkout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); gap: 80px; padding-block: 40px; align-items: start }
+main { grid-area: 1 / 1 }
+aside { grid-area: 1 / 2; position: sticky; top: 40px }
+.product { display: grid; grid-template-columns: 66px 1fr auto; gap: 14px; align-items: center }
+.product > :last-child { align-self: start; padding-top: 14px }
+.photo { position: relative; padding: 1px }
+.photo img, #bottom-total img { border: 2px solid white; border-radius: 16px; object-fit: contain }
+.photo img { width: 64px; height: 64px }
+.photo span {
+  position: absolute; right: -5px; top: -5px;
+  display: grid; place-items: center; width: 24px; height: 24px;
+  background: #777; border: 2px solid #fff; border-radius: 10px; font-size: 12px; font-weight: 600;
+}
+.shipping { margin-top: 6px }
+.shipping .help { width: 12px; height: 12px; font-size: 9px; vertical-align: 1px; border-width: 1px }
+.total { margin-top: 16px }
+.total small { margin-right: 6px }
+.express-title { text-align: center; font-size: 14px; line-height: 1.35; font-weight: 400; margin-bottom: 14px }
+.wallets, .choices { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: var(--gap) }
+.wallets button { height: 48px; background: #fff; display: flex; align-items: center; justify-content: center; border-radius: 12px; overflow: hidden }
+.wallets .shop { background: #592ff4 }
+.wallets .paypal { background: #ffc439; color: #003087; font: italic 900 20px "Arial Black", system-ui, sans-serif; letter-spacing: -.65px }
+.paypal span { color: #009cde }
+.apple img { transform: scale(1.08); clip-path: inset(18% 10%) }
+.google { color: #5f6368; font: 22px Arial, sans-serif; letter-spacing: -.6px; gap: 4px }
+.divider { display: flex; align-items: center; gap: 14px; margin-block: 20px }
+.divider::before, .divider::after { content: ""; height: 1px; flex: 1; background: var(--line) }
+.contact { align-items: baseline; margin-bottom: 14px }
+.section { margin-top: 32px }
+.stack, .pair { display: grid; gap: var(--gap) }
+.pair { grid-template-columns: repeat(2,minmax(0,1fr)) }
+h2 + .stack { margin-top: 14px }
+.field {
+  width: 100%; min-width: 0; height: 49px; padding-inline: 10px 12px;
+  display: flex; justify-content: space-between; align-items: center;
+  text-align: left; border: 1px solid var(--line); border-radius: 12px; color: var(--muted);
+}
+.field:focus-within, .field:hover { border-color: var(--green) }
+.field > button[data-sample] { flex: 1; text-align: left; height: 100% }
+.filled, .field.country { color: white }
+.field small, [data-sample] small { display: block; line-height: 16px }
+.field.filled { display: block; text-align: left }
+.arrow { display: inline-block; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); margin: 0 4px 3px 6px }
+.country .arrow { margin-right: 5px; color: var(--muted) }
+.help {
+  display: inline-grid; place-items: center; color: #b1b1b1; font-size: 11px;
+  line-height: 1; font-weight: 600; border: 1.5px solid; border-radius: 50%; width: 16px; height: 16px;
+}
+.check { display: flex; gap: 9px; align-items: center; margin-top: 10px; cursor: pointer }
+.check input {
+  appearance: none; width: 18px; height: 18px; margin: 0 0 0 1px;
+  border-radius: 7px; border: 1px solid var(--line); cursor: pointer;
+}
+.check input:checked { background: var(--green); border-color: var(--green) }
+.check input:checked::after { content: ""; display: block; width: 4px; height: 8px; margin: 2px 5px; border: solid white; border-width: 0 1.5px 1.5px 0; transform: rotate(40deg) }
+.shipping-title { font-size: 16px; line-height: 1.2; margin: 24px 0 14px }
+.courier { display: grid; grid-template-columns: 1fr auto; border: 1px solid var(--green); border-radius: 12px; padding: 14px }
+.security { margin: 4px 0 14px }
+.choices { margin-bottom: 16px }
+#card-preview .field { height: 48px; padding-right: 14px }
+.choices button {
+  display: grid; justify-items: start; gap: 9px; padding: 14px 8px 9px 14px;
+  border: 1px solid var(--line); border-radius: 12px; font-weight: 600;
+}
+.choices button[aria-pressed="true"] { border-color: var(--green) }
+.choices img { width: 38px; height: 24px }
+.logos { display: flex; gap: 4px; align-items: center }
+.logos img { width: 33px; height: 21px }
+.logos small { background: white; border-radius: 3px; color: #398262; width: 22px; line-height: 23px; text-align: center; font-size: 10px }
+.billing { margin-top: 13px }
+.finish { margin-top: 55px }
+.remember { gap: 20px }
+.remember p { color: var(--muted); font-size: 12px }
+.remember .link { color: inherit }
+#skip { flex-shrink: 0 }
+.pay { display: grid; place-items: center; background: var(--green); border-radius: 12px; font-size: 16px; font-weight: 600; height: 49px; margin-top: 40px; text-decoration: none }
+.notice { margin-top: 10px; font-size: 12px; text-align: center }
+footer { margin-top: 35px }
+.field.discount { margin: 20px 0; padding-right: 6px; color: white }
+.discount label { position: relative; flex: 1; display: grid; align-items: center; height: 100%; min-width: 0 }
+.discount span { position: absolute; color: var(--muted); pointer-events: none }
+.discount input { min-width: 0; width: 100%; height: 100%; padding-top: 14px; outline: none }
+.discount input:is(:focus,:not(:placeholder-shown)) + span { font-size: 12px; top: 6px }
+.discount button { padding: 7px 9px; border-radius: 8px }
+.discount-note { margin: -10px 0 16px }
+dialog { background: #242424; color: white; border: 1px solid var(--line); border-radius: 16px; width: min(390px, 90%); padding: 24px }
+dialog::backdrop { background: #0009 }
+dialog p { margin: 16px 0 24px; color: #ddd }
+@media (max-width: 999px) {
+  .wrap { width: min(100% - 28px, 560px) }
+  header { border: 0 }
+  .checkout { display: block; padding: 0 0 40px }
+  aside { position: static; background: #262626; box-shadow: 0 0 0 100vmax #262626; clip-path: inset(0 -100vmax); margin-bottom: 20px }
+  .mobile { display: block !important }
+  #summary-toggle { width: 100%; height: 63px; display: flex !important }
+  #summary-toggle[aria-expanded="false"] + #summary { display: none }
+  #summary-toggle[aria-expanded="true"] i { transform: rotate(225deg); vertical-align: -2px }
+  #summary { padding: 6px 0 22px }
+  .finish { margin-top: 48px }
+  #add-discount { display: flex; align-items: center; gap: 7px; padding: 7px 10px }
+  #bottom-total { width: 100%; margin: 14px 0; text-align: left; gap: 16px }
+  #bottom-total img { border-radius: 12px; border-width: 1px }
+  #bottom-total .muted { display: block }
+  #bottom-total > :last-child { margin-left: auto }
+  #bottom-total small { padding: 2px 4px; border-radius: 6px; background: #242424; font-weight: 600 }
+  footer { margin-top: 8px }
+}
+@media (max-width: 569px) {
+  .wallets { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .shop { grid-column: 1 / -1 }
+  .divider { margin-block: 14px }
+  .pair { grid-template-columns: 1fr }
+  .choices { grid-template-columns: 1fr 1fr }
+  .choices button { padding: 9px 10px 7px; gap: 4px }
+  .choices img { width: 32px; height: 20px }
+  .remember { gap: 16px }
+}
+@media (max-width: 359px) {
+  .demo { margin-right: 10px }
+  .product { gap: 10px; font-size: 13px }
+  #bottom-total { gap: 8px }
+  .logos img { width: 28px }
+  .wallets .paypal { font-size: 18px }
+}
