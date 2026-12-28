@@ -1,6 +1,6 @@
 # IMEN Wheel Test
 
-Зимняя акция работает в Cloudflare Worker и двух блоках Shopify. [Руководство для dev](../docs/imen-wheel-operations.ru.md) · [ТЗ](../docs/imen-wheel-spec.ru.md) · [Проверки](../docs/imen-wheel-acceptance.ru.md). Локальный сервер и [прежняя демонстрация](DEMO.md) используют другой фонд.
+Рождественская акция IMÉN работает в Cloudflare Worker и двух блоках Shopify. [Руководство для dev](../docs/imen-wheel-operations.ru.md) · [ТЗ](../docs/imen-wheel-spec.ru.md) · [Проверки](../docs/imen-wheel-acceptance.ru.md). Локальный сервер и [прежняя демонстрация](DEMO.md) используют другой фонд.
 
 # Shopify App Template - Extension Only
 

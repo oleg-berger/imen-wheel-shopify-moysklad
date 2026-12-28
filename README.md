@@ -1,6 +1,6 @@
 # IMÉN Wheel · Shopify и МойСклад
 
-**Зимняя акция 2026.** В [ТЗ](docs/imen-wheel-spec.ru.md) описаны правила. В [руководстве по запуску](docs/imen-wheel-operations.ru.md) собраны настройки dev, вход в панель, подключение Telegram и проверки перед выпуском. [Отчёт о проверках](docs/imen-wheel-acceptance.ru.md) отделяет локальные результаты от приёмки в магазине.
+**Рождественская акция IMÉN Christmas 2026.** В [ТЗ](docs/imen-wheel-spec.ru.md) описаны правила. В [руководстве по запуску](docs/imen-wheel-operations.ru.md) собраны настройки dev, вход в панель, подключение Telegram и проверки перед выпуском. [Отчёт о проверках](docs/imen-wheel-acceptance.ru.md) отделяет локальные результаты от приёмки в магазине.
 
 Новые оплаченные заказы получают одну попытку за каждые полные 60 € товаров после скидок. Фонд ограничен 152 попытками. Колесо доступно на страницах благодарности и статуса заказа. Если покупатель закрыл страницу, сервер разыгрывает остаток самостоятельно. Физические подарки сразу добавляются бесплатно в оплаченный заказ. Карты дают одноразовые промокоды Shopify на 90 дней.
 
@@ -13,9 +13,9 @@
 | [assets](assets/), [sections](sections/) и [templates](templates/) | Файлы колеса для темы Shopify, включая шаблон страницы `wheel-of-fortune` |
 | [wheel-demo.html](wheel-demo.html) | Автономная демонстрация для браузера |
 
-[Старая демонстрация](imen-wheel-test/DEMO.md) и [инструкция для изолированного PHP-стенда](integration/docs/shopify-test/README.md) сохранены для справки. Их правила не применяются в зимней акции.
+[Старая демонстрация](imen-wheel-test/DEMO.md) и [инструкция для изолированного PHP-стенда](integration/docs/shopify-test/README.md) сохранены для справки. Их правила не применяются в рождественской акции.
 
-Перед подключением приложения замените значение из нулей в `client_id` в [shopify.app.toml](imen-wheel-test/shopify.app.toml) и `SHOPIFY_API_KEY` в [wrangler.jsonc](imen-wheel-test/worker/wrangler.jsonc) на один и тот же публичный Client ID приложения Shopify. Секрет приложения колеса хранится в Cloudflare Worker secrets, доступы PHP-сервиса — в его локальном `tmp/shopify-local/.env`.
+Для основного магазина используйте [отдельную сборку вне Git](docs/imen-wheel-operations.ru.md#6-сборка-вне-git). В локальной копии для dev замените значение из нулей в `client_id` в [shopify.app.toml](imen-wheel-test/shopify.app.toml) и `SHOPIFY_API_KEY` в [wrangler.jsonc](imen-wheel-test/worker/wrangler.jsonc) на один и тот же публичный Client ID приложения Shopify. Секрет приложения колеса хранится в Cloudflare Worker secrets, доступы PHP-сервиса — в его локальном `tmp/shopify-local/.env`.
 
 ### Локальные тесты
 
