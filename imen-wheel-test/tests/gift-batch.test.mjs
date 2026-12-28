@@ -707,3 +707,125 @@ test('Preflight P11 reread fulfillment after stock check even without an update 
   assert.equal(f.app.jobs.get(jobId(id)).error,'FULFILLMENT_STARTED');
   assert.deepEqual(counts(),[1,0,0,0,0]);
 });
+
+test('Telegram alerts once when cancellation overlaps a Flow handoff, without changing the handoff',async t=>{
+  const {f,id,order,data}=game(t,[5]);
+  await f.event(order);
+  f.advance(60000);
+  const run=f.app.runner, base=run.admin;
+  run.admin=async(q,v)=>{
+    if(q.includes('mutation WheelReminder(')) {
+      await changed(f,order,'orders/cancelled',false);
+      assert.equal(f.app.jobs.report().filter(j=>j.type==='telegram').length,0);
+      await changed(f,order);
+      await f.app.record({id,event:'orders/cancelled/again',paidAt:null});
+    }
+    return base(q,v);
+  };
+  await run.run('reminder/'+id);
+  f.restart();
+  await f.drain();
+  assert.equal(f.app.jobs.get('reminder/'+id).status,'handed_off');
+  assert.equal(f.reminders.size,1);
+  assert.equal(data.applied.length,0);
+  assert.equal(f.notices.length,1);
+  assert.match(f.notices[0],/Отмена.*напоминани/);
+  assert.match(f.notices[0],/admin\/orders\/1/);
+  assert.doesNotMatch(f.notices[0],/@|checkout1|fixture|secret/);
+});
+
+for(const kind of ['card','gift','batch']) test('Telegram distinguishes cancellation from a stuck '+kind,async t=>{
+  const {f,id,order,data,finish}=game(t,[kind==='card'?11:5],kind!=='gift');
+  stock(f);
+  await f.event(order);await finish();
+  const run=f.app.runner,base=run.admin;
+  const stage={card:'WheelExistingCode',gift:'WheelInventory',batch:'WheelCommit'}[kind];
+  let interrupted=false;
+  run.admin=async(q,v)=>{
+    if(!interrupted && q.includes(stage+'(')) {
+      interrupted=true;
+      await changed(f,order);
+      if(kind==='batch') return {orderEditCommit:{order:null,userErrors:[{field:['id']}]}};
+    }
+    return base(q,v);
+  };
+  await run.run(kind==='batch'?jobId(id):'delivery/'+id+'/wheel-spin-1');
+  assert.ok(interrupted);
+  order.cancelledAt=new Date(f.time()).toISOString();
+  f.restart();stock(f);await settle(f);
+  await changed(f,order);await settle(f);
+  assert.equal(data.applied.length+data.discounts.size+f.mail.length,0);
+  assert.equal(poolState(f.storage.kv).free,151);
+  assert.equal(f.notices.filter(s=>s.includes('Отмена во время')).length,1);
+  const problem={card:'отзыв промокода',gift:'возврат подарка',batch:'возврат набора'}[kind];
+  assert.equal(f.notices.filter(s=>s.includes(problem)).length,1);
+  assert.equal(f.notices.length,2);
+  if(kind==='batch') assert.ok(f.notices.some(s=>s.includes('Shopify отклонил правку заказа')));
+  for(const s of f.notices){
+    assert.match(s,/\[DEV\].*IMÉN/);
+    assert.doesNotMatch(s,/@|IMEN-|checkout1|fixture|secret/);
+    const code=f.status(id).history[0].code;
+    if(code) assert.ok(!s.includes(code));
+  }
+});
+
+test('Telegram stays silent for an ordinary cancellation with no operation in flight',async t=>{
+  const {f,id,order,data}=game(t,[5,5]);
+  await f.event(order);await f.play(order,1);
+  order.cancelledAt=new Date(f.time()).toISOString();
+  await changed(f,order);await settle(f);
+  assert.equal(f.status(id).cancelled,true);
+  assert.equal(poolState(f.storage.kv).free,152);
+  assert.equal(data.applied.length+f.mail.length+f.notices.length,0);
+});
+
+test('Telegram cancellation alert with lost response is not sent twice, even across restart',async t=>{
+  const {f,id,order}=game(t,[11]);
+  await f.event(order);await f.play(order,1);await f.app.runner.run('delivery/'+id+'/wheel-spin-1');
+  let sends=0;
+  globalThis.fetch.mock.mockImplementation(async(url,opts)=>{
+    assert.equal(url,'https://api.telegram.org/botfake/sendMessage');
+    assert.match(JSON.parse(opts.body).text,/письма с кодом/);
+    sends++;
+    throw Error('lost');
+  });
+  const send=f.env.EMAIL.send;
+  f.env.EMAIL.send=async message=>{await changed(f,order);await send(message);};
+  await f.app.runner.run('receipt/'+id+'/wheel-spin-1');
+  order.cancelledAt=new Date(f.time()).toISOString();
+  await settle(f);f.restart();await changed(f,order);await settle(f);
+  assert.equal(sends,1);
+  assert.equal(f.mail.length,1);
+  assert.equal(f.status(id).history[0].status,'revoked');
+  assert.deepEqual(f.app.jobs.report().filter(j=>j.type==='telegram').map(j=>j.status),['uncertain']);
+});
+
+test('Telegram identifies the country change between batch chunks and deduplicates retry',async t=>{
+  const {f,id,order,finish,counts}=game(t,[5,5,5,5,5,5,5]);
+  await f.event(order);await finish();await f.app.runner.run(jobId(id));
+  order.shippingAddress.countryCodeV2='FR';
+  await f.event(order,'update');await settle(f);
+  f.app.engine.mutate({type:'retry',jobId:jobId(id)});await settle(f);
+  assert.deepEqual(counts(),[1,0,0,0,0]);
+  assert.equal(f.app.jobs.get(jobId(id)).error,'STATE_MISMATCH');
+  assert.equal(f.notices.length,1);
+  assert.match(f.notices[0],/DE → FR/);
+  assert.match(f.notices[0],/STATE_MISMATCH/);
+});
+
+test('Telegram flags possible double deduction in the existing stock notice only',async t=>{
+  const {f,id,order,data,finish}=game(t,[5],false);
+  const available=stock(f),sku='6961136578143';
+  available[sku]=10;
+  await f.event(order);await finish();
+  data.lose='commit';
+  await f.app.runner.run('delivery/'+id+'/wheel-spin-1');
+  available[sku]=9;
+  await f.app.runner.refreshStock();await settle(f);
+  assert.equal(data.applied.length,1);
+  assert.equal(stockDetails(f.storage.kv,5).remaining,8);
+  assert.equal(f.notices.length,1);
+  assert.match(f.notices[0],/двойное списание/);
+  assert.match(f.notices[0],/6961136578143/);
+  assert.match(f.notices[0],/admin\/orders\/1/);
+});

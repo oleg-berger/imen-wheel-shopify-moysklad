@@ -165,7 +165,8 @@ export class Engine {
         // The original batch task must reconcile the whole order before any unit is released.
         continue;
       } else if (!cancelledAt || award.kind!=='gift' || award.status!=='current') {
-        this.notify('review-'+key,'review',id,{awardId:award.id,error:'CANCEL_REVIEW'});
+        this.notify('review-'+key,'review',id,{awardId:award.id,error:'CANCEL_REVIEW',
+          ...(award.kind==='gift' && phase==='committing' ? {stage:'delivery',prize:award.label} : {})});
       }
     }
     return this.read(id);

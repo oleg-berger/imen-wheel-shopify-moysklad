@@ -52,10 +52,29 @@ export class Runner {
         this.accountPending(rows);
         const result = reconcileSupply(this.kv,rows);
         this.kv.delete('inventoryError');
-        if (result.cuts.length) this.engine.notify('stock-'+result.revision,'inventory',null,result);
+        if (result.cuts.length) this.engine.notify('stock-'+result.revision,'inventory',null,{
+          ...result, pendingEdits:this.pendingStockEdits(result.cuts,rows),
+        });
         return result;
       });
     });
+  }
+
+  // Capture the evidence for Telegram now. The original edit may be confirmed
+  // by the time the stock notice is sent.
+  pendingStockEdits(cuts,rows) {
+    const skus=new Map(cuts.filter(c=>rows[c.sku]?.pending && rows[c.sku].variantId)
+      .map(c=>[rows[c.sku].variantId,c.sku]));
+    if (!skus.size) return [];
+    const edits=[];
+    for (const {orderId,awardId} of this.jobs.rows(
+      "SELECT orderId,awardId FROM work WHERE type='delivery' AND status IN ('queued','running','failed')")) {
+      const edit=this.kv.get('edit:'+ref(orderId,awardId));
+      if (edit?.phase!=='committing' && edit?.phase!=='done') continue;
+      const sku=skus.get(edit.variantId);
+      if (sku) edits.push({orderId,sku});
+    }
+    return edits;
   }
 
   accountPending(rows,except) {
@@ -139,6 +158,11 @@ export class Runner {
     const until=this.env.GIFT_BATCH_UNTIL ? Date.parse(this.env.GIFT_BATCH_UNTIL) : Infinity;
     const giftDeliveryMode=paidAt && paidAt>=from && paidAt<until ? 'batch-v1' : undefined;
     this.jobs.add('sync',id,{key,data:{paidAt,giftDeliveryMode}});
+    if (!paidAt && event.startsWith('orders/cancelled/')) {
+      const stages=this.jobs.rows(`SELECT DISTINCT type FROM work WHERE orderId=?
+        AND status IN ('running','sending') AND type IN ('delivery','giftBatch','reminder','receipt','summary')`,id);
+      if (stages.length) this.engine.notify('cancel-active-'+id,'cancelActive',id,{stages:stages.map(j=>j.type)});
+    }
   }
   cancellationRecorded(id) {
     // A signed cancellation may be queued behind this job while Shopify reads
@@ -182,9 +206,19 @@ export class Runner {
           }
           // sync() already reports this address conflict once per order and country.
           if (error.code==='COUNTRY_CONFLICT' && orderId && this.engine.read(orderId).conflict) return;
-          if (type !== 'telegram') this.engine.notify('error-'+job.id,'review',orderId,{
-            stage:type,awardId,prize:award?.label,error:this.jobs.get(job.id).error,
-          });
+          if (type !== 'telegram') {
+            const review={stage:type,awardId,prize:award?.label,error:this.jobs.get(job.id).error};
+            if (type==='giftBatch') {
+              const saved=this.kv.get(batchKey(orderId)), current=this.engine.read(orderId);
+              review.cancelled=current.cancelled;
+              review.rejected=JSON.parse(job.events).some(e=>e.error==='SHOPIFY_REJECTED');
+              if (saved?.country && saved.country!==current.shippingCountry) {
+                review.previousCountry=saved.country;
+                review.country=current.shippingCountry;
+              }
+            }
+            this.engine.notify('error-'+job.id,'review',orderId,review);
+          }
         });
       }
     };
